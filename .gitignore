@@ -1,0 +1,31 @@
+# 1. Variables d'environnement (Sécurité critique)
+.env
+.env.local
+frontend-smart-inventory/.env.example
+
+# 2. Données et Base de données (Poids & Confidentialité)
+data/
+output/
+*.db
+*.sqlite3
+*.csv
+*.xlsx
+
+# 3. Environnement Python
+venv/
+env/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 4. Frontend Node.js / React
+node_modules/
+.next/
+out/
+build/
+npm-debug.log
+
+# 5. Fichiers système et éditeurs
+.DS_Store
+.vscode/
+.idea/
