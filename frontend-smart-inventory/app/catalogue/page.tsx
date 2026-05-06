@@ -25,6 +25,11 @@ function MargeBadge({ marge }: { marge: number | undefined | null }) {
   );
 }
 
+function formatDate(dateStr: string | undefined | null) {
+  if (!dateStr) return "—";
+  return String(dateStr).split(" ")[0].split("T")[0];
+}
+
 export default function CataloguePage() {
   const router = useRouter();
   const [items, setItems]     = useState<Produit[]>([]);
@@ -122,7 +127,7 @@ export default function CataloguePage() {
                 {[
                   ["Produit",          "left"],
                   ["Catégorie",        "left"],
-                  ["CA 365j",          "right"],
+                  ["Dernière vente",   "left"],
                   ["Ventes / vitesse", "left"],
                   ["Stock / couverture","left"],
                   ["Commande idéale",  "left"],
@@ -157,9 +162,17 @@ export default function CataloguePage() {
                       <div className="text-xs co-text-dim">{item.Catégorie}</div>
                       <div className="mt-2"><StatusPill classe={item.Classe} /></div>
                     </td>
-                    <td className="co-td text-right font-bold text-co-mint" style={{ fontFamily: "var(--font-mono)" }}>
-                      {fmtMad(item.CA_365j)}
+                    
+                    {/* Colonne Dernière vente */}
+                    <td className="co-td">
+                      <div className="font-medium co-text-primary" style={{ fontFamily: "var(--font-mono)" }}>
+                        {formatDate(item.Derniere_Vente)}
+                      </div>
+                      <div className="mt-1 text-xs co-text-dim">
+                        Inactif : {fmtNumber(item.Jours_Depuis_Vente)} j
+                      </div>
                     </td>
+
                     <td className="co-td">
                       <div className="font-medium co-text-primary" style={{ fontFamily: "var(--font-mono)" }}>{fmtNumber(item.Unites_365j)}</div>
                       <div className="mt-1 text-xs co-text-dim">Vitesse {item.Vitesse_Vente_Jour?.toFixed(2) || "0.00"}/j</div>
@@ -186,7 +199,7 @@ export default function CataloguePage() {
                           <div className="font-bold text-co-mint" style={{ fontFamily: "var(--font-mono)", fontSize: "0.875rem" }}>{fmtMad(item.Prix_Vente_Suggere)}</div>
                           <div className="flex justify-end"><MargeBadge marge={item.Marge_Suggeree_Pct} /></div>
                           <div className="text-[10px] co-text-dim" style={{ fontFamily: "var(--font-mono)" }}>
-                            coût {fmtMad(item.Prix_Reference)}
+                            coût {fmtMad(item.Prix_Achat_Moyen || 0)}
                             {item.Remise_Suggérée && item.Remise_Suggérée !== "0%" && (
                               <span className="ml-1 text-amber-400 font-medium">−{item.Remise_Suggérée}</span>
                             )}
@@ -194,8 +207,9 @@ export default function CataloguePage() {
                         </div>
                       ) : (
                         <div className="text-right">
-                          <div className="font-medium co-text-muted" style={{ fontFamily: "var(--font-mono)", fontSize: "0.875rem" }}>{fmtMad(item.Prix_Reference)}</div>
-                          {item.Prix_Web_Conseille ? <div className="mt-1 text-xs co-text-dim">Web {fmtMad(item.Prix_Web_Conseille)}</div> : null}
+                          <div className="font-medium co-text-muted" style={{ fontFamily: "var(--font-mono)", fontSize: "0.875rem" }}>
+                            {fmtMad(item.Prix_Vente_Base || item.Prix_Achat_Moyen || 0)}
+                          </div>
                         </div>
                       )}
                     </td>

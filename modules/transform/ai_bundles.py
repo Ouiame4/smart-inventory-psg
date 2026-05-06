@@ -6,6 +6,7 @@ import json
 import sqlite3
 import pandas as pd
 import numpy as np
+import time
 from datetime import datetime as _dt
 from collections import defaultdict
 from typing import Any
@@ -22,10 +23,7 @@ from .utils import (
     _safe_float, _safe_upper
 )
 from .analytics import compute_remise_suggeree
-
-# LA CORRECTION EST ICI : on importe depuis cross_selling
 from .cross_selling import _infer_product_family, _infer_signal_type, _build_family_signal_payload, _bundle_compatibility_score
-
 
 class BundleAIQuotaExceeded(RuntimeError):
     def __init__(self, message: str, retry_after_seconds: int | None = None, fallback_row: dict[str, Any] | None = None):
@@ -34,8 +32,22 @@ class BundleAIQuotaExceeded(RuntimeError):
         self.fallback_row = fallback_row
 
 def _get_ai_api_key() -> str:
-    return (os.getenv("GROQ_API_KEY") or os.getenv("LLAMA_API_KEY") or os.getenv("PSG_GROQ_API_KEY") or "")
-
+    # 1. On force Python à lire le fichier .env localement
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+    
+    key = (os.getenv("GROQ_API_KEY") or os.getenv("LLAMA_API_KEY") or os.getenv("PSG_GROQ_API_KEY") or "")
+    
+    # 2. On affiche un message d'alerte dans le terminal si la clé n'est pas trouvée
+    if not key:
+        print("\n❌ ERREUR CRITIQUE IA : Aucune clé API trouvée ! Vérifiez que GROQ_API_KEY est bien dans votre fichier .env")
+    else:
+        print(f"\n✅ Clé API IA détectée (commence par {key[:4]}...)")
+        
+    return key
 def _groq_headers(api_key: str) -> dict[str, str]:
     return {
         "Authorization": f"Bearer {api_key}",
@@ -131,7 +143,7 @@ def _build_candidate_rows_and_fallback(df_analyse: pd.DataFrame, df_paires: pd.D
         return {
             "Produit_Appel": star_row["Nom"], "Ref_Appel": star_row["Référence"], "Produit_A_Liquider": boulet_row["Nom"], "Ref_A_Liquider": boulet_row["Référence"],
             "Stock_A_Vider": boulet_row["Stock_Total"], "Remise_Suggérée": remise_str, "Gain_Tresorerie_Estime": gain, "Strategie": f"Fallback {chosen['Strategie_Base']}",
-            "Justification": justification_base, "IA_Utilisee": False, "Modele_IA": None, "Score_IA": None, "Raison_IA": None, "Generated_At": None,
+            "Justification": justification_base, "IA_Utilisee": 0, "Modele_IA": None, "Score_IA": None, "Raison_IA": None, "Generated_At": None,
         }
 
     for _, boulet in boulets.iterrows():
@@ -259,6 +271,7 @@ def _call_groq_llama(prompt: str, allowed_refs: set[str], config: dict | None = 
     if not api_key: return None
     last_error: Exception | None = None
     for model_name in _ai_model_candidates(config):
+        print(f"⏳ IA en cours de réflexion avec le modèle : {model_name}...")
         payload = {
             "model": model_name, "temperature": 0.2, "max_tokens": 300, "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": "Tu dois renvoyer uniquement du JSON valide. N'invente jamais une référence hors shortlist."}, {"role": "user", "content": prompt}],
@@ -271,19 +284,21 @@ def _call_groq_llama(prompt: str, allowed_refs: set[str], config: dict | None = 
             parsed = json.loads(_strip_json_fences(content))
             if parsed.get("reference_choisie") not in allowed_refs: return None
             parsed["_model_used"] = model_name
+            print("✅ Réponse de l'IA reçue avec succès !")
             return parsed
         except _urlerror.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace") if hasattr(exc, "read") else str(exc)
+            print(f"❌ ERREUR HTTP IA ({model_name}) : {exc.code} - {body}")
             retry_after = _extract_retry_after(body)
             last_error = exc
             if exc.code == 429 or "rate limit" in body.lower() or "quota" in body.lower():
                 raise BundleAIQuotaExceeded(body, retry_after_seconds=retry_after) from exc
             continue
         except Exception as exc:
+            print(f"❌ ERREUR TECHNIQUE IA ({model_name}) : {exc}")
             last_error = exc
             continue
     return None
-
 
 def generate_bundle_for_reference(conn: sqlite3.Connection, ref_a_liquider: str, config: dict | None = None, force_refresh: bool = False, stop_on_quota: bool = False) -> dict[str, Any] | None:
     config = config or {}
@@ -292,8 +307,8 @@ def generate_bundle_for_reference(conn: sqlite3.Connection, ref_a_liquider: str,
 
     if not force_refresh:
         cached = _db_rows(conn, "SELECT * FROM bundles_ia_cache WHERE Ref_A_Liquider = ?", (ref_a_liquider,))
-        if cached:
-            if str(cached[0].get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}: return cached[0]
+        if cached and str(cached[0].get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}:
+            return cached[0]
 
     candidate_rows = _db_rows(conn, "SELECT * FROM bundle_candidates WHERE Ref_A_Liquider = ? ORDER BY Candidate_Rank ASC, Score_Final DESC", (ref_a_liquider,))
     if not candidate_rows: return None
@@ -344,6 +359,7 @@ MISSION : Choisir le meilleur produit complémentaire pour aider à écouler le 
 IMPORTANT :
 - Donne une raison claire, précise et juste en 2 à 4 phrases maximum.
 - Ne répète pas seulement "compatible" ou "incompatible".
+- Si "compatible" est false, tu DOIS fournir une "reference_alternative" choisie EXACTEMENT parmi les attributs "Référence" de la shortlist fournie. Si aucune référence de la shortlist ne convient, mets null. N'INVENTE JAMAIS DE RÉFÉRENCE.
 
 Produit à écouler : {json.dumps(boulet, ensure_ascii=False, indent=2)}
 Bundle heuristique actuel : {json.dumps(candidat_propose, ensure_ascii=False, indent=2)}
@@ -360,6 +376,7 @@ def _call_groq_raw(prompt: str, config: dict | None = None) -> dict[str, Any] | 
     if not api_key: return None
     last_error: Exception | None = None
     for model_name in _ai_model_candidates(config):
+        print(f"⏳ IA en cours de validation avec le modèle : {model_name}...")
         payload = {
             "model": model_name, "temperature": 0.1, "max_tokens": 250, "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": "Tu dois renvoyer uniquement du JSON valide."}, {"role": "user", "content": prompt}],
@@ -371,15 +388,18 @@ def _call_groq_raw(prompt: str, config: dict | None = None) -> dict[str, Any] | 
             content = data["choices"][0]["message"]["content"]
             parsed = json.loads(_strip_json_fences(content))
             parsed["_model_used"] = model_name
+            print("✅ Validation IA terminée avec succès !")
             return parsed
         except _urlerror.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace") if hasattr(exc, "read") else str(exc)
+            print(f"❌ ERREUR HTTP IA ({model_name}) : {exc.code} - {body}")
             retry_after = _extract_retry_after(body)
             last_error = exc
             if exc.code == 429 or "rate limit" in body.lower() or "quota" in body.lower():
                 raise BundleAIQuotaExceeded(body, retry_after_seconds=retry_after) from exc
             continue
         except Exception as exc:
+            print(f"❌ ERREUR TECHNIQUE IA ({model_name}) : {exc}")
             last_error = exc
             continue
     return None
@@ -400,9 +420,11 @@ def validate_bundle_fallback(conn: sqlite3.Connection, ref_a_liquider: str, conf
     _ensure_bundle_cache_table(conn)
     ref_a_liquider = ref_a_liquider.upper()
 
+    # CORRECTION : On s'assure que le cache n'est utilisé QUE si l'IA a vraiment fonctionné
     if not force_refresh:
         cached = _db_rows(conn, "SELECT * FROM bundles_ia_cache WHERE Ref_A_Liquider = ?", (ref_a_liquider,))
-        if cached: return cached[0]
+        if cached and str(cached[0].get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}: 
+            return cached[0]
 
     fallback_rows = _db_rows(conn, "SELECT * FROM bundles_fallback WHERE Ref_A_Liquider = ?", (ref_a_liquider,))
     if not fallback_rows: return None
@@ -417,8 +439,9 @@ def validate_bundle_fallback(conn: sqlite3.Connection, ref_a_liquider: str, conf
         "Signal": top["Signal_A_Liquider"], "Stock_Total": top["Stock_A_Vider"], "Jours_Depuis_Vente": top["Jours_Depuis_Vente"], "Valeur_Stock": top.get("Valeur_Stock_A_Vider"),
     }
 
-    shortlist_size = int(config.get("bundle_ai_shortlist_size", 6))
-    shortlist = candidate_rows[: max(shortlist_size, 6)]
+    # On n'envoie que les 3 meilleurs candidats pour économiser le quota Groq
+    shortlist_size = int(config.get("bundle_ai_shortlist_size", 3))
+    shortlist = candidate_rows[: max(shortlist_size, 3)]
     candidat_propose = {"Référence": fallback["Ref_Appel"], "Nom": fallback["Produit_Appel"], "Strategie_Heuristique": fallback["Strategie"], "Justification_Heuristique": fallback["Justification"]}
 
     try:
@@ -461,19 +484,31 @@ def validate_bundle_fallback(conn: sqlite3.Connection, ref_a_liquider: str, conf
     }
     return _upsert_bundle_cache_row(conn, final_row)
 
-def validate_all_fallback_bundles(conn: sqlite3.Connection, config: dict | None = None, limit: int = 10, force_refresh: bool = False) -> dict[str, Any]:
+def validate_all_fallback_bundles(conn: sqlite3.Connection, config: dict | None = None, limit: int = 5, force_refresh: bool = False) -> dict[str, Any]:
     config = config or {}
+    # On limite à 5 produits maximum par clic pour ne pas faire planter le navigateur
     rows = _db_rows(conn, f"SELECT Ref_A_Liquider, Gain_Tresorerie_Estime FROM bundles_fallback ORDER BY Gain_Tresorerie_Estime DESC LIMIT {int(limit)}")
     validated_ok, corrected = [], []
     quota_exhausted, retry_after_seconds = False, None
+
+    print(f"\n🚀 Démarrage de la validation IA pour {len(rows)} produits...")
 
     for row in rows:
         try:
             result = validate_bundle_fallback(conn, row["Ref_A_Liquider"], config=config, force_refresh=force_refresh)
             if result:
-                if "Correction" in str(result.get("Strategie", "")): corrected.append(result)
-                else: validated_ok.append(result)
+                if str(result.get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}:
+                    if "Correction" in str(result.get("Strategie", "")): 
+                        corrected.append(result)
+                    else: 
+                        validated_ok.append(result)
+            
+            # Le secret est ici : On force le script à patienter 6 secondes
+            print("⏳ Pause de 6 secondes pour respecter le quota gratuit de Groq...")
+            time.sleep(6)
+            
         except BundleAIQuotaExceeded as exc:
+            print(f"⚠️ Quota IA atteint (Erreur 429). Arrêt prématuré du traitement.")
             quota_exhausted = True
             retry_after_seconds = exc.retry_after_seconds
             break

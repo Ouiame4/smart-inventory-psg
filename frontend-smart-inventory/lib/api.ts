@@ -43,31 +43,32 @@ export type Produit = {
   Date_Commande_Ideale: string;
   Statut_Commande?: string;
   Commande_Aujourdhui?: number | boolean;
-  /** Coût d'achat (base du Cost-Plus Pricing) */
-  Prix_Reference: number;
+  
+  // --- LA NOUVELLE COLONNE EST ICI ---
+  Derniere_Vente?: string; 
+  
+  // --- ACHATS ET INFLATION ---
   Prix_Achat_Moyen: number;
   Prix_Achat_Dernier: number;
   Variation_Prix_Achat_Pct: number;
   Tendance_Prix: string;
   Inflation_En_Hausse: number | boolean;
+  
+  // --- ALERTES ---
   Alerte_Rupture: number | boolean;
   Alerte_Critique_BestSeller: number | boolean;
   Ne_Pas_Vendre_Seul: number | boolean;
   Raison_Ne_Pas_Vendre_Seul: string;
-  Prix_Web_Conseille?: number | null;
-  Ecart_Prix_Web_Pct?: number;
-  /** Remise d'obsolescence appliquée (ex: "25%") */
+  En_Rupture_Totale?: number | boolean;
+  
+  // --- FINANCIER (PRICING) ---
+  Prix_Vente_Base: number;
   Remise_Suggérée: string;
-  /** Remise sous forme décimale (ex: 0.25) */
   Remise_Suggérée_Pct: number;
-  /** Prix de vente final = coût × (1 + marge_cible) × (1 - remise_obsolescence) */
   Prix_Vente_Suggere: number;
-  /** Marge bénéficiaire réelle restante après décote (peut être négative) */
   Marge_Suggeree_Pct: number;
-  /** Gain de trésorerie estimé = stock × prix_vente_suggere */
   Gain_Tresorerie_Estime: number;
   CA_365j: number;
-  En_Rupture_Totale?: number | boolean;
 };
 
 export type ProduitsResponse = {
@@ -118,7 +119,6 @@ export type ComplementaireItem = {
   remise: string | null;
 };
 
-/** Réponse de /api/complementaires/{ref} — produit = SELECT * depuis analyse_produits */
 export type ComplementairesResponse = {
   produit: Produit;
   complementaires: ComplementaireItem[];
@@ -139,9 +139,7 @@ export type RunMetaRow = {
   data_max_date: string;
   critical_coverage_days: number;
   procurement_lead_days: number;
-  /** Marge cible Cost-Plus (ex: 0.30 pour 30%) */
   marge_cible_defaut?: number;
-  web_pricing_enabled: number;
   bundle_ai_enabled?: number;
   bundle_ai_model?: string | null;
   bundle_ai_calls_attempted?: number;
@@ -155,12 +153,11 @@ export type MetaResponse = {
   latest_run?: RunMetaRow | null;
 };
 
-// NOUVEAU TYPE AJOUTÉ ICI
 export interface EvolutionRow {
   Mois: string;
   Total_Entrees: number;
   Total_Sorties: number;
-  [key: string]: string | number; // Gère les clés dynamiques générées par le backend
+  [key: string]: string | number; 
 }
 
 export async function apiGet<T>(path: string): Promise<T> {

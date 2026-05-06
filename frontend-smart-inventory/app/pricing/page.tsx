@@ -8,15 +8,16 @@ import StatusPill, { BoolPill } from "@/components/StatusPill";
 import { apiGet, Produit } from "@/lib/api";
 import { fmtMad, fmtNumber, fmtPercentFromValue } from "@/lib/format";
 
+// Mise à jour de la fonction pour refléter les nouvelles règles
 function buildReason(item: Produit) {
   const parts: string[] = [];
-  const ecartWeb = Number(item.Ecart_Prix_Web_Pct || 0) * 100;
   if (item.Jours_Depuis_Vente >= 120) parts.push("Obsolescence / faible rotation");
   if (item.Jours_Couverture >= 90) parts.push("Surstock");
-  if (Math.abs(ecartWeb) >= 5) parts.push(`Alignement web (${ecartWeb.toFixed(1)}%)`);
   if (item.Tendance_Prix === "Hausse ↗") parts.push("Inflation achat");
+  
   const remise = Number(item.Remise_Suggérée_Pct || 0) * 100;
-  if (!parts.length && remise > 0) parts.push("Optimisation prix / stock");
+  if (!parts.length && remise > 0) parts.push("Optimisation de l'écoulement");
+  
   return parts.join(" • ");
 }
 
@@ -46,8 +47,8 @@ export default function PricingPage() {
 
   const topRemises = remises.slice(0, 20);
 
-  if (loading) return <div className="p-8 co-text-muted">Chargement du pricing...</div>;
-  if (error)   return <div className="p-8 text-rose-400 bg-rose-500/10 rounded-2xl border border-rose-500/20">{error}</div>;
+  if (loading) return <div className="p-8 flex items-center justify-center text-sm co-text-muted" style={{ fontFamily: "var(--font-mono)" }}>Chargement du pricing...</div>;
+  if (error)   return <div className="p-8 text-rose-400 bg-rose-500/10 rounded-2xl border border-rose-500/20"><p className="font-semibold">Erreur de chargement</p><p className="mt-2 text-sm">{error}</p></div>;
 
   return (
     <div className="space-y-8 p-6">
@@ -56,7 +57,7 @@ export default function PricingPage() {
         <p className="co-section-label">Pricing intelligence</p>
         <h2 className="co-h2">Pilotez les remises avec une logique stock et inflation.</h2>
         <p className="co-desc">
-          Cette vue met en avant les hausses prix achat et les remises les plus crédibles pour accélérer la rotation.
+          Cette vue met en avant les hausses prix achat et les remises les plus crédibles pour accélérer la rotation tout en surveillant la marge conservée.
         </p>
       </section>
 
@@ -93,10 +94,10 @@ export default function PricingPage() {
                     </div>
                     <BoolPill value={true} trueLabel="Inflation" variant="danger" />
                   </div>
-                  <div className="grid gap-2 text-xs co-text-dim md:grid-cols-2">
+                  <div className="grid gap-2 text-xs co-text-dim md:grid-cols-2" style={{ fontFamily: "var(--font-mono)" }}>
                     <span>Achat moyen : {fmtMad(item.Prix_Achat_Moyen)}</span>
                     <span>Dernier achat : {fmtMad(item.Prix_Achat_Dernier)}</span>
-                    <span>Variation : {fmtPercentFromValue(item.Variation_Prix_Achat_Pct, 1)}</span>
+                    <span>Variation : <span className="text-rose-400">{fmtPercentFromValue(item.Variation_Prix_Achat_Pct, 1)}</span></span>
                     <span>Tendance : {item.Tendance_Prix}</span>
                   </div>
                 </Link>
@@ -118,33 +119,41 @@ export default function PricingPage() {
             {topRemises.length === 0 ? (
               <div className="data-empty p-5 text-sm text-center">Aucune remise calculée.</div>
             ) : (
-              topRemises.map((item) => (
-                <Link
-                  href={`/produits/${encodeURIComponent(item.Référence)}`}
-                  key={item.Référence}
-                  className="block co-item co-hover-success p-4"
-                >
-                  <div className="mb-2 flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-semibold text-co-mint" style={{ fontFamily: "var(--font-mono)" }}>{item.Référence}</p>
-                      <p className="mt-1 text-sm font-semibold co-text-primary">{item.Nom}</p>
-                    </div>
-                    <StatusPill label={item.Remise_Suggérée} variant="success" active={true} />
-                  </div>
-                  <div className="grid gap-2 text-xs co-text-dim md:grid-cols-2">
-                    <span>Classe : {item.Classe}</span>
-                    <span>Stock : {fmtNumber(item.Stock_Total)}</span>
-                    <span>Inactif : {fmtNumber(item.Jours_Depuis_Vente)} j</span>
-                    <span>Couverture : {fmtNumber(item.Jours_Couverture)} j</span>
-                  </div>
-                  <div
-                    className="mt-3 rounded-xl px-3 py-2 text-xs co-text-dim"
-                    style={{ border: "1px solid var(--border)", background: "var(--surface-subtle)" }}
+              topRemises.map((item) => {
+                const isLoss = Number(item.Marge_Suggeree_Pct) < 0;
+                const remisePct = Number(item.Remise_Suggérée_Pct || 0);
+                
+                // LA CORRECTION EST ICI : Fallback mathématique si la donnée manque
+                const prixNormal = item.Prix_Vente_Base || (remisePct < 1 ? item.Prix_Vente_Suggere / (1 - remisePct) : 0);
+
+                return (
+                  <Link
+                    href={`/produits/${encodeURIComponent(item.Référence)}`}
+                    key={item.Référence}
+                    className="block co-item co-hover-success p-4"
                   >
-                    {buildReason(item)}
-                  </div>
-                </Link>
-              ))
+                    <div className="mb-2 flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-co-mint" style={{ fontFamily: "var(--font-mono)" }}>{item.Référence}</p>
+                        <p className="mt-1 text-sm font-semibold co-text-primary">{item.Nom}</p>
+                      </div>
+                      <StatusPill label={item.Remise_Suggérée} variant="success" active={true} />
+                    </div>
+                    <div className="grid gap-2 text-xs co-text-dim md:grid-cols-2" style={{ fontFamily: "var(--font-mono)" }}>
+                      <span>Prix Normal : <del className="text-co-muted">{fmtMad(prixNormal)}</del></span>
+                      <span className="text-co-mint font-semibold">Prix Suggéré : {fmtMad(item.Prix_Vente_Suggere)}</span>
+                      <span>Marge restante : <span className={isLoss ? "text-rose-400" : "text-co-mint"}>{fmtPercentFromValue(item.Marge_Suggeree_Pct, 1)}</span></span>
+                      <span>Stock à vider : {fmtNumber(item.Stock_Total)} u</span>
+                    </div>
+                    <div
+                      className="mt-3 rounded-xl px-3 py-2 text-xs co-text-dim"
+                      style={{ border: "1px solid var(--border)", background: "var(--surface-subtle)" }}
+                    >
+                      {buildReason(item)}
+                    </div>
+                  </Link>
+                );
+              })
             )}
           </div>
         </div>

@@ -116,6 +116,10 @@ function SmartPriceTag({ produit }: { produit: Produit }) {
   const gainTotal = produit.Gain_Tresorerie_Estime != null && produit.Stock_Total > 0
     ? produit.Gain_Tresorerie_Estime : null;
 
+  // Sécurisation de l'affichage du prix normal (avec fallback si l'API ne le renvoie pas encore)
+  const remisePctValue = Number(produit.Remise_Suggérée_Pct || 0);
+  const prixNormal = produit.Prix_Vente_Base || (remisePctValue < 1 ? produit.Prix_Vente_Suggere / (1 - remisePctValue) : 0);
+
   return (
     <div className="relative overflow-hidden rounded-2xl p-6"
       style={{
@@ -144,9 +148,16 @@ function SmartPriceTag({ produit }: { produit: Produit }) {
       <div className="mb-4 flex flex-wrap items-end gap-4">
         <div>
           <p className="co-section-label">Prix de vente recommandé</p>
-          <p className="mt-1 text-4xl font-black tracking-tight" style={{ fontFamily: "var(--font-mono)", color: "#45DFB1" }}>
-            {fmtMad(produit.Prix_Vente_Suggere)}
-          </p>
+          <div className="flex items-baseline gap-3 mt-1">
+            <p className="text-4xl font-black tracking-tight" style={{ fontFamily: "var(--font-mono)", color: "#45DFB1" }}>
+              {fmtMad(produit.Prix_Vente_Suggere)}
+            </p>
+            {hasDecote && (
+               <p className="text-sm font-semibold line-through co-text-dim" style={{ fontFamily: "var(--font-mono)" }}>
+                 {fmtMad(prixNormal)}
+               </p>
+            )}
+          </div>
         </div>
         <div className={`mb-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-bold ring-1 ${
           isLoss
@@ -155,16 +166,16 @@ function SmartPriceTag({ produit }: { produit: Produit }) {
         }`}>
           {isLoss ? <TrendingDown size={13} className="shrink-0" /> : <TrendingUp size={13} className="shrink-0" />}
           {isLoss ? "" : "+"}{margePct}%{" "}
-          <span className="font-normal opacity-70">{isLoss ? "perte stratégique" : "marge estimée"}</span>
+          <span className="font-normal opacity-70">{isLoss ? "perte stratégique" : "marge finale"}</span>
         </div>
       </div>
 
       {/* Decomposition grid */}
       <div className="grid gap-2 sm:grid-cols-3">
         {[
-          { label: "Coût d'achat",        value: fmtMad(produit.Prix_Reference),  sub: "Prix de référence (base)",      color: "co-text-primary" },
-          { label: "Décote obsolescence",  value: hasDecote ? `− ${produit.Remise_Suggérée}` : "Aucune", sub: "Appliquée au prix cible", color: hasDecote ? "text-amber-400" : "co-text-dim" },
-          { label: "Gain tréso estimé",    value: gainTotal != null ? fmtMad(gainTotal) : "—", sub: "Stock × prix suggéré", color: "text-co-cyan" },
+          { label: "Coût d'achat (moyen)", value: fmtMad(produit.Prix_Achat_Moyen), sub: "Base de calcul de marge", color: "co-text-primary" },
+          { label: "Décote obsolescence",  value: hasDecote ? `− ${produit.Remise_Suggérée}` : "Aucune", sub: "Pour accélérer la rotation", color: hasDecote ? "text-amber-400" : "co-text-dim" },
+          { label: "Gain tréso estimé",    value: gainTotal != null ? fmtMad(gainTotal) : "—", sub: `Stock à vider : ${fmt(produit.Stock_Total)} u`, color: "text-co-cyan" },
         ].map(({ label, value, sub, color }) => (
           <div key={label} className="rounded-xl px-4 py-3"
             style={{ background: "var(--surface-subtle)", border: "1px solid var(--border)" }}>
@@ -196,8 +207,12 @@ export default function ProduitDetailPage() {
   const [loading, setLoading]       = useState(true);
   const [error, setError]           = useState<string | null>(null);
   const [chartMode, setChartMode]   = useState<ChartMode>("area");
+  
+  // Astuce pour Recharts (Hydration mismatch)
+  const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
+    setIsMounted(true);
     if (!reference) { setError("Référence produit introuvable."); setLoading(false); return; }
     const enc = encodeURIComponent(reference);
     Promise.all([
@@ -221,7 +236,7 @@ export default function ProduitDetailPage() {
   const recentMovements = useMemo(() => [...mouvements].slice(-12).reverse(), [mouvements]);
 
   /* ── Loading ──────────────────────────────────────────── */
-  if (loading) return (
+  if (loading || !isMounted) return (
     <div className="flex h-64 items-center justify-center gap-3 co-text-dim">
       <RefreshCcw size={16} className="animate-spin" style={{ color: "#0AD1C8" }} />
       <span className="text-sm">Chargement de la fiche produit…</span>

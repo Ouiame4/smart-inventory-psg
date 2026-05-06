@@ -19,37 +19,25 @@ Plateforme web intelligente de gestion des stocks pour l'aide à la décision d'
 Le projet adopte une architecture modulaire pour séparer les responsabilités logiques (ETL) :
 
 - `PFE_Smart_Inventory/`
+  - `start.bat` (Lanceur global pour les serveurs et l'ETL)
+  - `run_pipeline.py` (Script automatisé pour l'ingestion et la transformation)
   - `auto_ingestion.py`
   - `main_etl.py` (Orchestrateur principal)
   - `api.py` (Backend FastAPI)
   - `requirements.txt`
   - `.env`
   - `modules/`
-    - `extract.py`
-    - `transform/` (Logique métier modulaire)
-      - `__init__.py` (Chef d'orchestre de la transformation)
-      - `constants.py` (Dictionnaires et règles métiers)
-      - `utils.py` (Fonctions de nettoyage et utilitaires)
-      - `data_prep.py` (Préparation et catalogue)
-      - `analytics.py` (Pareto, KPI, Flux Entrées/Sorties, Pricing)
-      - `cross_selling.py` (Market Basket Analysis et Kitting)
-      - `ai_bundles.py` (Heuristique et appels API Groq/Llama)
-    - `load.py` (Génération du rapport stratégique Excel)
-    - `load_db.py` (Synchronisation SQLite)
   - `data/` (Fichiers CSV bruts)
   - `output/` (Base SQLite et rapport Excel)
   - `frontend-smart-inventory/`
     - `.env.example`
     - `package.json`
-    - `app/`
-    - `components/`
-    - `lib/`
+    - `app/`, `components/`, `lib/`
 
 ## 3) Configuration des variables d'environnement
 
 ### Backend
 À la racine du projet backend, créer un fichier `.env`.
-
 Exemple :
 ```env
 GROQ_API_KEY=YOUR_GROQ_API_KEY_HERE
@@ -78,97 +66,46 @@ Installer les dépendances Python :
 pip install -r requirements.txt
 playwright install chromium
 ```
-
-## 5) Ordre d'exécution du backend
-
-Toujours dans :
-
-```bash
-C:\Users\pc\Desktop\PFE_Smart_Inventory
-```
-
-Exécuter dans cet ordre :
-
-```bash
-python auto_ingestion.py  '''Si vous souhaitez télécharger les dernières données depuis le web (Optionnel si vous avez déjà les CSV dans le dossier data/)'''
-python main_etl.py  
-python -m uvicorn api:app --reload  
-```
-
-### Rôle de chaque commande
-
-- `python auto_ingestion.py`  
-  Lance le robot Playwright qui se connecte à la source web et exporte les fichiers CSV de mouvements de stock.
-
-- `python main_etl.py`  
-  Lance le pipeline ETL : extraction, transformation, génération du rapport Excel et chargement SQLite.
-
-- `python -m uvicorn api:app --reload`  
-  Lance l'API FastAPI en local.
-
-L'API sera disponible sur :
-
-```text
-http://127.0.0.1:8000
-```
-
-## 6) Installation et exécution du frontend
-
 Ouvrir un deuxième terminal dans :
-
+```bash C:\Users\pc\Desktop\PFE_Smart_Inventory\frontend-smart-inventory ``` et installer les dépendances Node :
 ```bash
-C:\Users\pc\Desktop\PFE_Smart_Inventory\frontend-smart-inventory
-```
-
-Installer les dépendances frontend :
-
-```bash
-npm install
-```
-
-Lancer le frontend :
-
-```bash
-npm run dev
-```
-
-Le site sera accessible sur :
-
-```text
-http://localhost:3000
-```
-
-## 7) Ordre global recommandé
-
-### Terminal 1 — Backend
-```bash
-cd /d C:\Users\pc\Desktop\PFE_Smart_Inventory
-pip install -r requirements.txt
-playwright install chromium
-python auto_ingestion.py (si les CSV sont changés dans le dossier data/ )
-python main_etl.py  
-python -m uvicorn api:app --reload
-```
-
-### Terminal 2 — Frontend
-```bash
-cd /d C:\Users\pc\Desktop\PFE_Smart_Inventory\frontend-smart-inventory
 npm install
 npm install next-themes
-npm run dev
 ```
+## 5) Lancement du projet (Workflow Automatisé)
+Pour démarrer le projet de manière simple, exécutez le script batch situé à la racine du projet.
 
-## 8) Remarques importantes
+Commande de lancement :
+Double-cliquez sur ```bash start.bat ``` ou exécutez-le dans le terminal.
+
+Fonctionnement du script :
+  - Le script vous demandera : "Voulez-vous lancer la mise a jour des donnees (ETL) AVANT de demarrer l'application ? (o/n)".  
+  - Si vous choisissez 'o' (oui) : Le script exécute ```bash run_pipeline.py ```. Ce pipeline lance l'Étape 1 (auto_ingestion.py) puis l'Étape 2 (main_etl.py). Si une erreur se produit durant l'ingestion ou l'ETL, le pipeline est automatiquement interrompu.  
+  - Si vous choisissez 'n' (non) : La mise à jour est ignorée et l'application utilisera les données existantes.  
+  - Une fois cette étape passée, le lanceur démarre l'API FastAPI (sur ```bash http://127.0.0.1:8000```) dans une nouvelle fenêtre de terminal.  
+  - Il démarre simultanément le Frontend Next.js (sur ```bash http://localhost:3000```) dans une autre nouvelle fenêtre.  
+  - Vous pouvez ensuite fermer la fenêtre principale du lanceur.
+
+
+## 6) Lancement manuel (Alternative)
+
+Si vous souhaitez exécuter les éléments séparément :
+
+  - Mise à jour des données : Exécutez ```bash python run_pipeline.py ``` à la racine pour lancer l'ingestion et l'ETL de façon sécurisée.  
+
+  - Backend API : Exécutez ```bash python -m uvicorn api:app --reload ``` à la racine du projet.
+
+  - Frontend : Naviguez dans frontend-smart-inventory et exécutez ```bash npm run dev```.
+
+
+## 7) Remarques importantes
 
 - La vraie clé API Groq ne doit jamais être partagée dans le dépôt.
 - Le fichier `.env` backend ne doit pas être versionné.
 - Le fichier `.env.example` frontend ne doit pas être versionné.
 - Le modèle IA utilisé par défaut est `llama-3.3-70b-versatile`.
-- Si les données sources changent, il faut relancer :
-  1. `python auto_ingestion.py`
-  2. `python main_etl.py`
 
-## 9) Dépannage rapide
+## 8) Dépannage rapide
 
 ### L'API ne démarre pas
 Vérifier que vous êtes bien dans :
@@ -192,7 +129,7 @@ Vérifier :
 - que l'accès Internet fonctionne
 - que le quota Groq n'est pas dépassé
 
-## 10) Fichiers fournis pour la configuration
+## 9) Fichiers fournis pour la configuration
 
 - `.env` : exemple backend
 - `frontend-smart-inventory/.env.example` : exemple frontend

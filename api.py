@@ -20,11 +20,11 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
-        "[http://127.0.0.1:3000](http://127.0.0.1:3000)",
+        "http://127.0.0.1:3000",
         "http://localhost:3001",
-        "[http://127.0.0.1:3001](http://127.0.0.1:3001)",
+        "http://127.0.0.1:3001",
         "http://localhost:4000",
-        "[http://127.0.0.1:4000](http://127.0.0.1:4000)",
+        "http://127.0.0.1:4000",
     ],
     allow_credentials=False,
     allow_methods=["*"],
@@ -330,10 +330,10 @@ def get_ne_pas_vendre_seul():
             """
             SELECT
                 "Référence", Nom, "Catégorie", Classe, Stock_Total,
-                Prix_Reference, Ne_Pas_Vendre_Seul, Raison_Ne_Pas_Vendre_Seul,
+                Prix_Vente_Base, Ne_Pas_Vendre_Seul, Raison_Ne_Pas_Vendre_Seul,
                 "Remise_Suggérée", Prix_Vente_Suggere, Marge_Suggeree_Pct, Gain_Tresorerie_Estime
             FROM ne_pas_vendre_seul
-            ORDER BY Prix_Reference ASC
+            ORDER BY Prix_Vente_Base ASC
             """,
         )
 
@@ -464,9 +464,10 @@ def get_tous_les_produits(
             f"""
             SELECT
                 "Référence", Nom, "Catégorie", Classe, Stock_Total, Unites_365j,
+                Derniere_Vente,
                 Vitesse_Vente_Jour, Jours_Depuis_Vente, Jours_Couverture,
                 Date_Commande_Ideale, Statut_Commande, Commande_Aujourdhui,
-                Prix_Reference, Prix_Achat_Moyen, Prix_Achat_Dernier,
+                Prix_Vente_Base, Prix_Achat_Moyen, Prix_Achat_Dernier,
                 Variation_Prix_Achat_Pct, Tendance_Prix, Inflation_En_Hausse,
                 Alerte_Rupture, Alerte_Critique_BestSeller, Ne_Pas_Vendre_Seul,
                 Raison_Ne_Pas_Vendre_Seul,

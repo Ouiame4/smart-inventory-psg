@@ -121,55 +121,51 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
         onClick={() => setMobileOpen((v) => !v)}
         className="fixed left-4 top-4 z-50 xl:hidden flex h-10 w-10 items-center justify-center rounded-xl"
         style={{
-          background: "var(--surface)",
-          border: "1px solid var(--border-strong)",
-          boxShadow: "var(--shadow-card)",
+          background: "#153f54", /* Couleur mise à jour */
+          border: "1px solid rgba(255,255,255,0.05)",
+          boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
           backdropFilter: "blur(16px)",
         }}
         aria-label="Ouvrir la navigation"
       >
         {mobileOpen
-          ? <X size={15} style={{ color: "var(--foreground-subtle)" }} />
-          : <Menu size={15} style={{ color: "var(--foreground-subtle)" }} />}
+          ? <X size={15} style={{ color: "#ffffff" }} />
+          : <Menu size={15} style={{ color: "#ffffff" }} />}
       </button>
 
       <div className="mx-auto flex min-h-screen max-w-[1800px] gap-3 px-3 py-3 lg:px-4" style={{ position: "relative", zIndex: 1 }}>
-        {/* ── SIDEBAR (always dark for brand consistency) ───── */}
+        {/* ── SIDEBAR (Forcée avec la couleur demandée) ───── */}
         <aside
           className={`fixed inset-y-3 left-3 z-40 flex w-[268px] flex-col rounded-[1.5rem] transition-transform duration-300 xl:sticky xl:top-3 xl:h-[calc(100vh-1.5rem)] ${
             mobileOpen ? "translate-x-0" : "-translate-x-[130%] xl:translate-x-0"
           }`}
           style={{
-            background: "linear-gradient(160deg, rgba(11,100,119,0.95) 0%, rgba(25,45,68,0.98) 100%)",
-            border: "1px solid rgba(10,209,200,0.14)",
-            borderTopColor: "rgba(10,209,200,0.2)",
-            boxShadow: "0 24px 64px rgba(0,0,0,0.5), inset 0 1px 0 rgba(10,209,200,0.1)",
-            backdropFilter: "blur(24px) saturate(1.6)",
+            background: "#153f54", /* Couleur de fond exacte demandée */
+            border: "1px solid rgba(255,255,255,0.04)",
+            boxShadow: "0 8px 24px rgba(0,0,0,0.2)",
           }}
         >
           {/* Brand */}
-          <div className="p-5" style={{ borderBottom: "1px solid rgba(10,209,200,0.1)" }}>
+          <div className="p-5" style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
             <div className="flex items-center gap-3">
-              <LogoMark size={55} glow />
+              <LogoMark size={55} glow={false} />
               <div className="min-w-0">
-                <p className="text-sm font-bold leading-tight"
-                  style={{ color: "#e4f4f8", fontFamily: "var(--font-outfit, Outfit)", letterSpacing: "-.03em" }}>
+                <p className="text-sm font-bold leading-tight text-white"
+                  style={{ fontFamily: "var(--font-outfit, Outfit)", letterSpacing: "-.03em" }}>
                   Smart Inventory
                 </p>
                 <p className="mt-0.5 text-[10px]"
-                  style={{ color: "rgba(10,209,200,0.45)", letterSpacing: ".14em", textTransform: "uppercase" }}>
+                  style={{ letterSpacing: ".14em", textTransform: "uppercase", color: "#8ab4f8" }}>
                   Prime Synergy Group
                 </p>
               </div>
             </div>
-
-            
           </div>
 
           {/* Nav links */}
           <nav className="flex-1 overflow-y-auto p-3">
             <p className="px-3 pb-2 pt-1"
-              style={{ fontSize: "9.5px", fontWeight: 700, letterSpacing: ".2em", textTransform: "uppercase", color: "rgba(10,209,200,0.3)" }}>
+              style={{ fontSize: "9.5px", fontWeight: 700, letterSpacing: ".2em", textTransform: "uppercase", color: "#8ab4f8" }}>
               Navigation
             </p>
             <div className="space-y-0.5">
@@ -180,26 +176,25 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={href}
                     href={href}
-                    className="co-nav-link group flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm"
+                    className="group flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm"
                     data-active={active ? "true" : undefined}
                     style={{
-                      border: `1px solid ${active ? "rgba(10,209,200,0.22)" : "transparent"}`,
+                      border: `1px solid ${active ? "rgba(10,209,200,0.12)" : "transparent"}`,
                       background: active
-                        ? "linear-gradient(135deg,rgba(10,209,200,0.12),rgba(69,223,177,0.07))"
+                        ? "rgba(10,209,200,0.08)"
                         : "transparent",
-                      color: active ? "#e4f4f8" : "rgba(128,180,200,0.6)",
+                      color: active ? "#0AD1C8" : "#c2d6eb",
                       fontWeight: active ? 600 : 500,
-                      boxShadow: active ? "0 0 24px rgba(10,209,200,0.08),inset 0 1px 0 rgba(10,209,200,0.07)" : "none",
                       transition: "all 180ms ease",
                     }}
                   >
                     <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
                       style={{
-                        background: active ? "rgba(10,209,200,0.18)" : "rgba(255,255,255,0.04)",
-                        color: active ? "#0AD1C8" : "rgba(10,209,200,0.35)",
+                        background: active ? "rgba(10,209,200,0.12)" : "transparent",
+                        color: active ? "#0AD1C8" : "#8ab4f8",
                         transition: "all 180ms ease",
                       }}>
-                      <Icon size={13} />
+                      <Icon size={16} />
                     </div>
                     <span className="flex-1">{label}</span>
                     {b ? (
@@ -220,16 +215,16 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           {/* Sidebar footer */}
-          <div className="p-4" style={{ borderTop: "1px solid rgba(10,209,200,0.08)" }}>
+          <div className="p-4" style={{ borderTop: "1px solid rgba(255,255,255,0.04)" }}>
             <div className="flex items-center gap-2.5 rounded-xl p-3"
               style={{ background: "rgba(10,209,200,0.04)", border: "1px solid rgba(10,209,200,0.08)" }}>
               <LogoMark size={22} glow={false} />
               <div>
                 <p className="text-[10px] font-semibold"
-                  style={{ color: "rgba(10,209,200,0.5)", letterSpacing: ".08em", textTransform: "uppercase" }}>
+                  style={{ color: "#0AD1C8", letterSpacing: ".08em", textTransform: "uppercase" }}>
                   Données synchronisées
                 </p>
-                <p className="text-[10px] mt-0.5" style={{ color: "rgba(10,209,200,0.28)" }}>
+                <p className="text-[10px] mt-0.5" style={{ color: "#8ab4f8" }}>
                   Pipeline ETL opérationnel
                 </p>
               </div>

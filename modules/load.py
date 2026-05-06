@@ -55,21 +55,25 @@ COLS_ANALYSE = [
     ("Date_Commande_Ideale", 16, "Date Cmd Idéale", None),
     ("Statut_Commande", 22, "Statut Commande", None),
     ("Commande_Aujourdhui", 16, "Commande Aujourd'hui", None),
-    ("Prix_Reference", 14, "Prix Réf.", "#,##0.00"),
+    
+    # --- LES NOUVELLES COLONNES FINANCIÈRES SONT ICI ---
     ("Prix_Achat_Moyen", 14, "Coût Achat Moyen", "#,##0.00"),
     ("Prix_Achat_Dernier", 14, "Dernier Coût", "#,##0.00"),
     ("Variation_Prix_Achat_Pct", 14, "Var Achat %", "0.0%"),
     ("Tendance_Prix", 14, "Tendance Achat", None),
     ("Inflation_En_Hausse", 12, "Inflation ↑", None),
-    ("Alerte_Rupture", 12, "Alerte Rupture", None),
-    ("Alerte_Critique_BestSeller", 14, "Critique Best", None),
-    ("Ne_Pas_Vendre_Seul", 14, "Ne pas vendre seul", None),
-    ("Raison_Ne_Pas_Vendre_Seul", 24, "Motif Kitting", None),
+    ("Prix_Vente_Base", 16, "Prix Vente Normal", "#,##0.00"), # <-- Nouveau
     ("Remise_Suggérée", 12, "Remise", None),
     ("Remise_Suggérée_Pct", 12, "Remise %", "0.0%"),
     ("Prix_Vente_Suggere", 16, "Prix Vente Suggéré", "#,##0.00"),
     ("Marge_Suggeree_Pct", 14, "Marge Suggérée %", "0.0%"),
     ("Gain_Tresorerie_Estime", 18, "Gain Trésorerie Estimé", "#,##0.00"),
+    
+    # --- LES ALERTES ---
+    ("Alerte_Rupture", 12, "Alerte Rupture", None),
+    ("Alerte_Critique_BestSeller", 14, "Critique Best", None),
+    ("Ne_Pas_Vendre_Seul", 14, "Ne pas vendre seul", None),
+    ("Raison_Ne_Pas_Vendre_Seul", 24, "Motif Kitting", None),
 ]
 
 COLS_FLUX_EVOLUTION = [
