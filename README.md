@@ -1,6 +1,30 @@
 # Smart Inventory — Prime Synergy Group
 
-Plateforme web intelligente de gestion des stocks pour l'aide à la décision d'achat, la prévention des ruptures, l'analyse des produits, le cross-selling, les bundles IA et le pilotage de la dynamique commerciale (flux d'Entrées/Sorties).
+![Statut du Projet](https://img.shields.io/badge/Statut-En_développement-success)
+![Version](https://img.shields.io/badge/Version-1.0-blue)
+![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
+![Next.js](https://img.shields.io/badge/Next.js-16-black)
+
+## 📖 À propos du projet
+
+**Smart Inventory PSG** est une plateforme analytique de bout-en-bout conçue pour **Prime Synergy Group**. Elle vise à optimiser la gestion des stocks B2B de matériel de sécurité électronique (Vidéosurveillance, Réseaux, Contrôle d'accès) répartis sur deux dépôts majeurs (WAREHOUSE et MBTEK). 
+
+Face aux défis d'une gestion de stock réactive, cette plateforme transforme les données brutes de l'ERP en décisions commerciales actionnables, permettant d'éviter les ruptures sur les produits phares et de libérer la trésorerie immobilisée par les stocks dormants.
+
+### 🎯 Objectifs métiers
+- **Visibilité immédiate :** Identifier les moteurs de revenus (Best Sellers) et le stock mort (Dormants).
+- **Proactivité Supply Chain :** Anticiper les ruptures grâce au calcul dynamique des jours de couverture et des dates de commandes idéales.
+- **Rentabilité (Cash Recovery) :** Suggérer des remises d'obsolescence justifiées (Cost-Plus Pricing) tout en surveillant l'inflation des coûts fournisseurs.
+- **Augmentation du panier moyen :** Générer des offres groupées (Cross-selling et Bundles) validées par l'Intelligence Artificielle.
+
+### ✨ Fonctionnalités clés
+- **Ingestion RPA :** Collecte automatisée des mouvements de stock via Playwright.
+- **Pipeline ETL robuste :** Nettoyage, dédoublonnage et transformation via Pandas/SQLite.
+- **Classification Pareto (ABC) :** Segmentation automatique du catalogue (Best Sellers, Normaux, Slow Moving, Dormants).
+- **IA & Market Basket Analysis :** Détection de paires fréquentes (Algorithme Apriori) et génération de bundles stratégiques justifiés en langage naturel par LLM (Llama-3).
+- **Dashboard Interactif :** Interface d'aide à la décision en temps réel (Next.js + FastAPI).
+
+---
 
 ## 1) Prérequis
 
