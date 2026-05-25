@@ -1,31 +1,56 @@
 # Smart Inventory — Prime Synergy Group
 
-## À propos du projet
+![Statut du Projet](https://img.shields.io/badge/Statut-En_développement-success)
+![Version](https://img.shields.io/badge/Version-1.0-blue)
+![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
+![Next.js](https://img.shields.io/badge/Next.js-16-black)
 
-**Smart Inventory PSG** est une plateforme analytique de bout en bout pour le pilotage des stocks B2B de Prime Synergy Group : vidéosurveillance, réseaux, câblage et contrôle d’accès.
+## 📖 À propos du projet
 
-La solution transforme les mouvements ERP en indicateurs opérationnels exploitables pour :
+**Smart Inventory PSG** est une plateforme analytique de bout en bout conçue pour le pilotage intelligent des stocks B2B de **Prime Synergy Group**.
+
+Le projet s’applique à la branche de distribution B2B spécialisée dans le matériel de sécurité électronique : vidéosurveillance, réseaux, câblage et contrôle d’accès. Les stocks sont répartis sur deux dépôts principaux : **WAREHOUSE** et **MBTEK**.
+
+La solution transforme les données brutes issues de l’ERP en indicateurs opérationnels exploitables afin d’aider l’entreprise à prendre de meilleures décisions commerciales, logistiques et financières.
+
+Elle permet notamment de :
 
 - protéger les références stratégiques ;
 - réduire les ruptures opérationnelles ;
-- identifier les dormants et les slow moving ;
+- identifier les produits dormants et les slow moving ;
 - proposer des remises de déstockage ;
 - détecter les opportunités de cross-selling et de bundles ;
 - fournir une interface décisionnelle claire via FastAPI et Next.js.
 
-## Fonctionnalités principales
+---
+
+## 🎯 Objectifs métiers
+
+Les principaux objectifs de la plateforme sont :
+
+- **Visibilité immédiate :** identifier les moteurs de revenus, les Best Sellers, les références normales, les Slow Moving et les Dormants.
+- **Proactivité Supply Chain :** anticiper les ruptures grâce au calcul de la vitesse de vente, de la couverture de stock et des alertes critiques.
+- **Optimisation financière :** réduire la trésorerie immobilisée dans les stocks dormants grâce à des actions de déstockage.
+- **Rentabilité :** proposer des prix et remises cohérents à travers un moteur de Cost-Plus Pricing avec décote d’obsolescence.
+- **Augmentation du panier moyen :** générer des recommandations de cross-selling et de bundles à partir des données de vente.
+- **Aide à la décision :** centraliser les indicateurs dans un dashboard analytique moderne et exploitable.
+
+---
+
+## ✨ Fonctionnalités principales
 
 ### Ingestion et pipeline
 
-- Extraction automatisée des mouvements depuis l’ERP.
-- Fusion des données WAREHOUSE et MBTEK.
-- Nettoyage, normalisation et historisation.
-- Génération d’un rapport Excel et synchronisation SQLite.
+- Extraction automatisée des mouvements depuis l’ERP grâce à une couche RPA.
+- Collecte des données des dépôts WAREHOUSE et MBTEK.
+- Fusion, nettoyage, normalisation et dédoublonnage des données.
+- Génération d’un rapport Excel analytique.
+- Synchronisation des résultats dans une base SQLite.
 
 ### Classification catalogue
 
-- Classification Pareto ABC sur la valeur de rotation annuelle.
-- Séparation claire des familles métier :
+- Classification Pareto ABC basée sur la valeur de rotation annuelle.
+- Segmentation automatique du catalogue en quatre familles métier :
   - Best Sellers ;
   - Normaux ;
   - Slow Moving ;
@@ -34,77 +59,165 @@ La solution transforme les mouvements ERP en indicateurs opérationnels exploita
 ### Approvisionnement
 
 - Calcul de la vitesse de vente.
-- Calcul de la couverture historique.
+- Calcul de la couverture de stock.
 - Détection des ruptures opérationnelles.
 - Priorisation des Best Sellers critiques.
-- Exclusion des dormants et des références inactives sans stock pour éviter les fausses alertes.
+- Exclusion des dormants et des références inactives sans stock afin d’éviter les fausses alertes.
 
 ### Dormance et déstockage
 
 - Scoring métier explicable basé sur :
-  - stock disponible ;
-  - ventes sur 365 jours ;
-  - inactivité ;
-  - classe Pareto ;
-  - valeur immobilisée ;
-  - potentiel de récupération de trésorerie.
-- Segmentation :
+  - le stock disponible ;
+  - les ventes sur 365 jours ;
+  - le niveau d’inactivité ;
+  - la classe Pareto ;
+  - la valeur immobilisée ;
+  - le potentiel de récupération de trésorerie.
+
+- Segmentation des produits selon leur situation :
   - dormance confirmée ;
   - slow moving à traiter ;
   - inactif sans stock ;
   - produit actif hors dormance.
-- Recommandations de déstockage, remises et bundles.
+
+- Recommandations de déstockage, de remises et de bundles.
 
 ### Pricing
 
 - Suivi des hausses de coût d’achat.
 - Calcul du prix de vente suggéré.
-- Remises limitées aux cas pertinents de déstockage.
-- Préservation des Best Sellers actifs hors remise de liquidation.
+- Application de remises limitées aux cas pertinents de déstockage.
+- Préservation des Best Sellers actifs hors logique de liquidation.
 
 ### Cross-selling et bundles
 
-- Analyse de paniers fréquents.
-- Détection des associations de produits.
+- Analyse des paniers fréquents.
+- Détection automatique des associations de produits.
+- Utilisation de l’algorithme Apriori pour identifier les produits souvent achetés ensemble.
 - Génération de bundles recommandés.
+- Validation et enrichissement des bundles par LLM.
 - Calcul du potentiel de cash recovery.
 
-## Architecture
+### Dashboard décisionnel
+
+- Interface frontend développée avec Next.js.
+- API backend développée avec FastAPI.
+- Visualisation des KPIs, du catalogue, des alertes, du scoring, du pricing et des recommandations commerciales.
+- Consultation détaillée des fiches produits.
+
+---
+
+## 🧠 Méthodes utilisées
+
+Le projet combine plusieurs méthodes de data engineering, d’analyse métier et d’intelligence artificielle :
+
+- **RPA :** automatisation de l’extraction des données depuis l’ERP.
+- **ETL :** extraction, transformation et chargement des données.
+- **Analyse Pareto ABC :** classification des produits selon leur contribution à la valeur de rotation.
+- **Scoring métier :** priorisation des produits dormants et à déstocker.
+- **Cost-Plus Pricing :** calcul de prix à partir du coût d’achat et d’une marge cible.
+- **Décote d’obsolescence :** réduction adaptée aux produits à faible rotation ou dormants.
+- **Market Basket Analysis :** analyse des associations d’achat.
+- **Algorithme Apriori :** détection des paires de produits fréquemment achetées ensemble.
+- **LLM :** validation et génération d’argumentaires commerciaux pour les bundles.
+
+---
+
+## 🏗️ Architecture
 
 ```text
 ERP newtechma.com
-→ Ingestion automatisée
+→ Ingestion automatisée RPA
 → Pipeline ETL Python / Pandas
 → Analyse Pareto, approvisionnement, scoring, pricing, bundles
-→ SQLite
-→ FastAPI
+→ Base SQLite
+→ API FastAPI
 → Dashboard Next.js
 ```
 
-## Installation backend
+---
+
+## 🧩 Organisation du projet
+
+```text
+PFE_Smart_Inventory/
+│
+├── auto_ingestion.py
+├── main_etl.py
+├── run_pipeline.py
+├── api.py
+├── requirements.txt
+├── start_app.bat
+│
+├── modules/
+│   ├── extract.py
+│   ├── load.py
+│   ├── load_db.py
+│   └── transform/
+│       ├── analytics.py
+│       ├── data_prep.py
+│       ├── scoring_dormance.py
+│       ├── cross_selling.py
+│       └── ai_bundles.py
+│
+├── data/
+├── output/
+│
+└── frontend-smart-inventory/
+    ├── app/
+    ├── components/
+    └── lib/
+```
+
+---
+
+## ⚙️ Installation backend
 
 ```bash
 pip install -r requirements.txt
 playwright install chromium
 ```
 
-## Lancement du pipeline
+---
+
+## ▶️ Lancement du pipeline
 
 ```bash
 python main_etl.py
 ```
 
-## Lancement API
+---
+
+## 🚀 Lancement de l’API
 
 ```bash
 python -m uvicorn api:app --reload
 ```
 
-## Lancement frontend
+---
+
+## 💻 Lancement du frontend
 
 ```bash
 cd frontend-smart-inventory
 npm install
 npm run dev
 ```
+
+---
+
+## 📊 Technologies utilisées
+
+- Python
+- Pandas
+- Playwright
+- SQLite
+- FastAPI
+- Next.js
+- TypeScript
+- Llama-3 via Groq
+- Apriori / Market Basket Analysis
+- Excel / OpenPyXL
+
+---
 

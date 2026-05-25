@@ -19,14 +19,14 @@ DEPOTS = [
     {
         "nom": "WAREHOUSE",
         "business_nom_liste": "WAREHOUSE",
-        "username": "badr",
-        "password": "B12345678",
+        "username": "*****",
+        "password": "****",
     },
     {
         "nom": "MBTEK",
         "business_nom_liste": "MBTEK",
-        "username": "badr",
-        "password": "B12345678",
+        "username": "*****",
+        "password": "****",
     },
 ]
 
