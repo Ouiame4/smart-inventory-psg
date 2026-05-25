@@ -49,29 +49,93 @@ def compute_metrics(df: pd.DataFrame, data_anchor_date: pd.Timestamp) -> pd.Data
     return agg_ventes.merge(agg_achats, on="Référence", how="outer")
 
 
-def classify_global(df: pd.DataFrame) -> pd.DataFrame:
-    print("[TRANSFORM – Étape 4] Classification Pareto sur Volume de Rotation...")
-    if df.empty: return df
+def classify_global(df: pd.DataFrame, config: dict | None = None) -> pd.DataFrame:
+    """Classification Pareto ABC robuste.
+
+    Compatible avec les deux appels :
+    - classify_global(df)
+    - classify_global(df, config)
+
+    Logique finale :
+    - les références sans ventes sur 365 jours sont isolées en Dormant ;
+    - les références actives sont classées A/B/C selon la valeur de rotation ;
+    - la métrique par défaut est CA_365j = Unites_365j x coût moyen ;
+    - si la valeur est absente ou nulle, fallback sur Unites_365j.
+    """
+    print("[TRANSFORM – Étape 4] Classification Pareto ABC sur valeur de rotation...")
+    config = config or {}
+    if df.empty:
+        return df
+
     df = df.copy()
-    
-    cout_moyen = pd.to_numeric(df.get("Prix_Achat_Moyen", df.get("Coût", 0)), errors="coerce").fillna(0)
-    df["CA_365j"] = (df["Unites_365j"] * cout_moyen).round(2)
-    # ------------------------------------------------------------------
-    
-    # Tri basé sur le volume de vente (Unites_365j) pour la classification ABC
-    df = df.sort_values("Unites_365j", ascending=False).reset_index(drop=True)
-    total_unites = df["Unites_365j"].sum()
-    
-    if total_unites == 0:
+
+    ventes = pd.to_numeric(df.get("Unites_365j", pd.Series(0, index=df.index)), errors="coerce").fillna(0.0)
+    cout_moyen = pd.to_numeric(
+        df.get("Prix_Achat_Moyen", df.get("Coût", pd.Series(0, index=df.index))),
+        errors="coerce",
+    ).fillna(0.0)
+
+    # Valeur de rotation annuelle utilisée pour le Pareto métier.
+    df["CA_365j"] = (ventes * cout_moyen).round(2)
+
+    requested_metric = str(config.get("pareto_metric", "CA_365j") or "CA_365j")
+    if requested_metric not in df.columns:
+        requested_metric = "CA_365j"
+
+    metric_values = pd.to_numeric(df.get(requested_metric, pd.Series(0, index=df.index)), errors="coerce").fillna(0.0)
+
+    # Si les coûts sont absents ou que la valeur Pareto est inutilisable, on revient au volume.
+    if float(metric_values.sum() or 0) <= 0:
+        requested_metric = "Unites_365j"
+        metric_values = ventes.copy()
+
+    df["Valeur_Pareto"] = metric_values.astype(float).round(2)
+    df["Metric_Pareto"] = requested_metric
+
+    # Les dormants sont isolés avant le calcul ABC pour ne pas polluer la courbe Pareto.
+    active_mask = ventes > 0
+    df_active = df[active_mask].copy()
+    df_dormant = df[~active_mask].copy()
+
+    a_threshold = float(config.get("pareto_a_threshold", 0.80))
+    b_threshold = float(config.get("pareto_b_threshold", 0.95))
+    a_threshold = min(max(a_threshold, 0.0), 1.0)
+    b_threshold = min(max(b_threshold, a_threshold), 1.0)
+
+    if df_active.empty:
         df["Pct_Cumul"] = 0.0
+        df["Classe_ABC"] = "D"
         df["Classe"] = "💤 Dormant"
         return df
-        
-    df["Pct_Cumul"] = df["Unites_365j"].cumsum() / total_unites
-    conditions = [df["Unites_365j"] == 0, df["Pct_Cumul"] <= 0.80, df["Pct_Cumul"] <= 0.95, df["Pct_Cumul"] > 0.95]
-    choices = ["💤 Dormant", "🔥 Best Seller", "✅ Normal", "🐢 Slow Moving"]
-    df["Classe"] = np.select(conditions, choices, default="💤 Dormant")
-    return df
+
+    df_active = df_active.sort_values("Valeur_Pareto", ascending=False).reset_index(drop=True)
+    total_value = float(df_active["Valeur_Pareto"].sum() or 0)
+    if total_value <= 0:
+        df_active = df_active.sort_values("Unites_365j", ascending=False).reset_index(drop=True)
+        total_value = float(pd.to_numeric(df_active["Unites_365j"], errors="coerce").fillna(0).sum() or 0)
+        df_active["Valeur_Pareto"] = pd.to_numeric(df_active["Unites_365j"], errors="coerce").fillna(0)
+        df_active["Metric_Pareto"] = "Unites_365j"
+
+    df_active["Pct_Cumul"] = np.where(total_value > 0, df_active["Valeur_Pareto"].cumsum() / total_value, 0.0)
+
+    df_active["Classe_ABC"] = np.select(
+        [df_active["Pct_Cumul"] <= a_threshold, df_active["Pct_Cumul"] <= b_threshold],
+        ["A", "B"],
+        default="C",
+    )
+    df_active["Classe"] = np.select(
+        [df_active["Classe_ABC"] == "A", df_active["Classe_ABC"] == "B"],
+        ["🔥 Best Seller", "✅ Normal"],
+        default="🐢 Slow Moving",
+    )
+
+    if not df_dormant.empty:
+        df_dormant["Pct_Cumul"] = 1.0
+        df_dormant["Classe_ABC"] = "D"
+        df_dormant["Classe"] = "💤 Dormant"
+
+    out = pd.concat([df_active, df_dormant], ignore_index=True)
+    return out
 
 
 def compute_remise_suggeree(df: pd.DataFrame, config: dict | None = None) -> pd.DataFrame:

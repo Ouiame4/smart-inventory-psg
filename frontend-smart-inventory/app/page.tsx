@@ -8,7 +8,6 @@ import {
   PackageSearch,
   RefreshCcw,
   ShoppingCart,
-  TrendingUp,
   AlertTriangle,
 } from "lucide-react";
 import {
@@ -27,7 +26,7 @@ import {
 import KpiCard from "@/components/KpiCard";
 import StatusPill, { BoolPill } from "@/components/StatusPill";
 import { apiGet, Kpis, MetaResponse, ParetoRow, Produit, EvolutionRow } from "@/lib/api";
-import { cleanClasseLabel, fmtDate, fmtMad, fmtNumber, asBool } from "@/lib/format";
+import { cleanClasseLabel, fmtDate, fmtNumber } from "@/lib/format";
 
 /* ── Palette Cyber-Ocean pour les classes produit ─────────── */
 const COLORS: Record<string, string> = {
@@ -56,8 +55,8 @@ function InsightCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="co-card p-6">
-      <div className="mb-5 flex items-center justify-between gap-3">
+    <div className="co-card p-5">
+      <div className="mb-4 flex items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold tracking-tight co-text-primary">{title}</h2>
           <p className="mt-1 text-xs font-medium co-text-dim">{hint}</p>
@@ -122,6 +121,7 @@ export default function HomePage() {
   const [criticalBest, setCriticalBest]   = useState<Produit[]>([]);
   const [purchaseNeeds, setPurchaseNeeds] = useState<Produit[]>([]);
   const [kitting, setKitting]             = useState<Produit[]>([]);
+  const [inactiveNoStock, setInactiveNoStock] = useState<Produit[]>([]);
   const [couvertureChart, setCouvertureChart] = useState<{name: string, value: number, color: string}[]>([]);
   
   // États Graphique de Flux
@@ -148,15 +148,7 @@ export default function HomePage() {
         setPareto(paretoData);
         setMeta(metaData);
         setCriticalBest(bestData.slice(0, 6)); 
-        setPurchaseNeeds(
-          ruptureData
-            .filter(
-              (item) =>
-                item.Date_Commande_Ideale &&
-                item.Date_Commande_Ideale !== "Pas d'achat requis"
-            )
-            .slice(0, 6)
-        );
+        setPurchaseNeeds(ruptureData.slice(0, 6));
         setKitting(kittingData.slice(0, 5));
 
         // Chargement Graphique Flux
@@ -174,10 +166,39 @@ export default function HomePage() {
           const produitsListe: Produit[] = Array.isArray(allProductsRaw) 
             ? allProductsRaw 
             : (allProductsRaw.produits || []);
+
+          // Lecture métier complémentaire : références encore actives récemment mais sans stock,
+          // à revoir côté catalogue/référencement plutôt qu'à traiter comme déstockage.
+          setInactiveNoStock(
+            produitsListe
+              .filter((p) =>
+                cleanClasseLabel(p.Classe) !== "Dormant" &&
+                Number(p.Stock_Total || 0) <= 0 &&
+                Number(p.Unites_365j || 0) > 0 &&
+                Number(p.Jours_Depuis_Vente || 0) >= 180
+              )
+              .sort((a, b) => Number(b.Jours_Depuis_Vente || 0) - Number(a.Jours_Depuis_Vente || 0))
+          );
             
           let cMoins30 = 0, c30a90 = 0, cPlus90 = 0;
           
-          produitsListe.forEach(p => {
+          // 🛠️ CORRECTION : Filtrage du "bruit" pour la couverture
+          const produitsPourCouverture = produitsListe.filter(p => {
+            const classe = cleanClasseLabel(p.Classe);
+            
+            // 1. On exclut les produits Dormants (ils relèvent du déstockage ou retrait, pas du réapprovisionnement)
+            if (classe === "Dormant") return false;
+            
+            // 2. On exclut les références mortes (0 stock ET inactives depuis plus de 180 jours)
+            const isDeadNoise = Number(p.Stock_Total || 0) <= 0 && Number(p.Jours_Depuis_Vente || 0) >= 180;
+            if (isDeadNoise) return false;
+
+            // On garde les Best Sellers, les Normaux, et les Slow Moving qui ont encore une dynamique
+            return true;
+          });
+
+          // On boucle uniquement sur les produits pertinents pour l'approvisionnement
+          produitsPourCouverture.forEach(p => {
             if (p.Stock_Total <= 0 || p.Jours_Couverture < 30) {
               cMoins30++;
             } else if (p.Jours_Couverture >= 30 && p.Jours_Couverture <= 90) {
@@ -193,6 +214,7 @@ export default function HomePage() {
             { name: "> 90 jours (Surstock)", value: cPlus90, color: "#f59e0b" },
           ]);
         } catch (couvertureError) {
+          setInactiveNoStock([]);
           console.warn("Erreur chargement /api/produits/tous", couvertureError);
         }
 
@@ -235,6 +257,7 @@ export default function HomePage() {
   }, [evolutionFlux, fluxFilterClass]);
 
 
+
   if (loading) {
     return (
       <div className="flex items-center gap-3 p-8 co-text-muted">
@@ -253,32 +276,31 @@ export default function HomePage() {
   }
 
   return (
-    <div className="space-y-8 p-6">
+    <div className="space-y-5 p-4 lg:p-5">
 
-      {/* ── Hero ──────────────────────────────────────────────── */}
+      {/* ── Synthèse compacte ───────────────────────────── */}
       <section
-        className="co-card relative overflow-hidden p-8"
+        className="co-card relative overflow-hidden p-5"
         style={{
           background:
-            "linear-gradient(135deg, rgba(10,209,200,0.06) 0%, var(--surface) 55%, rgba(69,223,177,0.04) 100%)",
+            "linear-gradient(135deg, rgba(10,209,200,0.045) 0%, var(--surface) 58%, rgba(69,223,177,0.035) 100%)",
         }}
       >
         <div
-          className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full blur-3xl"
-          style={{ background: "rgba(10,209,200,0.08)" }}
+          className="pointer-events-none absolute -right-10 -top-14 h-36 w-36 rounded-full blur-3xl"
+          style={{ background: "rgba(10,209,200,0.07)" }}
         />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-3xl">
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 max-w-3xl">
             <p className="co-section-label">Synthèse exécutive</p>
-            <h2 className="co-h2">
-              Une lecture claire des stocks, des flux et des priorités métier.
+            <h2 className="mt-1 text-xl font-extrabold leading-tight tracking-tight co-text-primary">
+              Stocks, flux et priorités métier en un seul écran.
             </h2>
-            <p className="co-desc">
-              Cette vue regroupe les indicateurs essentiels pour piloter le catalogue,
-              l'approvisionnement et les opportunités commerciales sans surcharge visuelle.
+            <p className="mt-1 text-sm co-text-dim">
+              Lecture opérationnelle du catalogue, des ruptures, des bundles et de la dormance métier.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex shrink-0 flex-wrap gap-2">
             <span className="metric-chip">
               Analyse : <strong>{fmtDate(meta?.latest_run?.analysis_date)}</strong>
             </span>
@@ -290,7 +312,7 @@ export default function HomePage() {
       </section>
 
       {/* ── KPI Cards ─────────────────────────────────────────── */}
-      <section className="grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           title="Références actives"
           value={fmtNumber(kpis.total_references)}
@@ -322,9 +344,9 @@ export default function HomePage() {
       </section>
 
       {/* ── Pareto + Couverture ───────────────────────────────── */}
-      <section className="grid gap-5 xl:grid-cols-5">
+      <section className="grid gap-4 xl:grid-cols-5">
         <div className="co-card p-6 xl:col-span-2">
-          <div className="mb-6 flex items-center justify-between">
+          <div className="mb-4 flex items-center justify-between">
             <div>
               <p className="co-section-label">Pareto stock</p>
               <h3 className="mt-2 text-lg font-bold tracking-tight co-text-primary">
@@ -380,14 +402,14 @@ export default function HomePage() {
         </div>
 
         <div className="co-card p-6 xl:col-span-3">
-          <div className="mb-6 flex items-center justify-between">
+          <div className="mb-4 flex items-center justify-between">
             <div>
               <p className="co-section-label">Santé du stock</p>
               <h3 className="mt-2 text-lg font-bold tracking-tight co-text-primary">
                 Répartition par couverture
               </h3>
             </div>
-            <span className="metric-chip">Lecture par criticité</span>
+            <span className="metric-chip">Hors dormants & inactifs</span>
           </div>
           {couvertureChart.length === 0 ? (
             <div className="data-empty p-6 text-center text-sm">Données non disponibles.</div>
@@ -409,8 +431,8 @@ export default function HomePage() {
       </section>
 
       {/* ── Évolution des Flux (Achats vs Ventes) ──────────────── */}
-      <section className="co-card p-6">
-        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="co-card p-5">
+        <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="co-section-label">Dynamique Commerciale</p>
             <h3 className="mt-2 text-lg font-bold tracking-tight co-text-primary">
@@ -502,7 +524,7 @@ export default function HomePage() {
       </section>
 
       {/* ── Insight Cards ─────────────────────────────────────── */}
-      <section className="grid gap-5 xl:grid-cols-3">
+      <section className="grid gap-4 xl:grid-cols-3">
         <InsightCard
           title="Best sellers à protéger"
           hint="Rupture ou couverture sous seuil critique"
@@ -531,8 +553,6 @@ export default function HomePage() {
                     <span>Stock {fmtNumber(item.Stock_Total)}</span>
                     <span>·</span>
                     <span>Couverture {fmtNumber(item.Jours_Couverture)} j</span>
-                    <span>·</span>
-                    <span>Date achat {item.Date_Commande_Ideale}</span>
                   </div>
                 </Link>
               ))
@@ -541,13 +561,13 @@ export default function HomePage() {
         </InsightCard>
 
         <InsightCard
-          title="Achats à lancer"
-          hint="Commandes à déclencher selon la date idéale"
+          title="Actions approvisionnement"
+          hint="Produits sous le seuil critique de couverture"
           href="/approvisionnement"
         >
           <div className="space-y-3">
             {purchaseNeeds.length === 0 ? (
-              <div className="data-empty p-5 text-sm text-center">Aucun besoin d'achat immédiat.</div>
+              <div className="data-empty p-5 text-sm text-center">Aucune action d'approvisionnement urgente.</div>
             ) : (
               purchaseNeeds.map((item) => (
                 <Link
@@ -562,16 +582,12 @@ export default function HomePage() {
                       </p>
                       <p className="mt-1 text-sm font-semibold co-text-primary">{item.Nom}</p>
                     </div>
-                    {asBool(item.Commande_Aujourdhui) ? (
-                      <BoolPill value={true} trueLabel={item.Statut_Commande || "Commander"} variant="warning" />
-                    ) : (
-                      <StatusPill classe={item.Classe} />
-                    )}
+                    <StatusPill label="Action requise" active variant="warning" />
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs co-text-dim">
-                    <span>Couverture {fmtNumber(item.Jours_Couverture)} j</span>
+                    <span>Stock {fmtNumber(item.Stock_Total)}</span>
                     <span>·</span>
-                    <span>{item.Statut_Commande}</span>
+                    <span>Couverture {fmtNumber(item.Jours_Couverture)} j</span>
                   </div>
                 </Link>
               ))

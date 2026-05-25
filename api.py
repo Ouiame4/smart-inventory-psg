@@ -4,6 +4,7 @@ import os
 import sqlite3
 from contextlib import closing
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +14,7 @@ from modules.transform import validate_all_fallback_bundles
 
 app = FastAPI(
     title="Smart Inventory API — PSG",
-    description="Pareto, approvisionnement, pricing, cross-selling, flux et bundles IA.",
+    description="Pareto, approvisionnement, pricing, cross-selling, flux, bundles IA et scoring métier de dormance.",
 )
 
 app.add_middleware(
@@ -33,6 +34,16 @@ app.add_middleware(
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "output", "smart_inventory.db")
+
+
+def _decode_reference(value: str) -> str:
+    """Decode references sent in URL paths.
+
+    Some ERP references contain a slash (example: IDS-7216HUHI-M2/X).
+    Browsers send it as %2F, but ASGI/FastAPI decodes it before routing.
+    Using the :path converter plus this normalization keeps the original reference intact.
+    """
+    return unquote(str(value or "")).strip()
 
 
 def _get_conn() -> sqlite3.Connection:
@@ -59,6 +70,33 @@ def _scalar(conn: sqlite3.Connection, sql: str, params: tuple = (), default=0):
         return row[0] if row and row[0] is not None else default
 
 
+def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    with closing(conn.cursor()) as cur:
+        cur.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+            (table_name,),
+        )
+        return cur.fetchone() is not None
+
+
+def _safe_rows(conn: sqlite3.Connection, table_name: str, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+    if not _table_exists(conn, table_name):
+        return []
+    try:
+        return _rows(conn, sql, params)
+    except sqlite3.OperationalError:
+        return []
+
+
+def _safe_scalar(conn: sqlite3.Connection, table_name: str, sql: str, params: tuple = (), default=0):
+    if not _table_exists(conn, table_name):
+        return default
+    try:
+        return _scalar(conn, sql, params, default=default)
+    except sqlite3.OperationalError:
+        return default
+
+
 def _truthy(value: Any) -> bool:
     return str(value).strip().lower() in {"1", "true", "vrai", "oui", "yes"}
 
@@ -74,7 +112,7 @@ def _load_bundle_config(conn: sqlite3.Connection) -> dict[str, Any]:
         "bundle_ai_model": meta.get("bundle_ai_model", "llama-3.3-70b-versatile"),
         "bundle_ai_shortlist_size": int(meta.get("bundle_ai_shortlist_size", 6)),
         "critical_coverage_days": int(meta.get("critical_coverage_days", 30)),
-        "procurement_lead_days": int(meta.get("procurement_lead_days", 30)),
+        "inactive_no_stock_days": int(meta.get("inactive_no_stock_days", 180)),
         "marge_cible_defaut": float(meta.get("marge_cible_defaut", 0.30)),
     }
 
@@ -191,20 +229,22 @@ def get_health():
 def get_kpis_globaux():
     with closing(_get_conn()) as conn:
         total_refs = _scalar(conn, "SELECT COUNT(*) FROM analyse_produits")
-        ca_global = _scalar(conn, "SELECT COALESCE(SUM(CA_365j), 0) FROM analyse_produits", default=0.0)
-        nb_ruptures = _scalar(conn, "SELECT COUNT(*) FROM analyse_produits WHERE Alerte_Rupture = 1")
+        nb_pertinent_supply = _safe_scalar(conn, "analyse_produits", "SELECT COUNT(*) FROM analyse_produits WHERE COALESCE(Pertinent_Approvisionnement, 0) = 1")
+        nb_ruptures = _scalar(conn, "SELECT COUNT(*) FROM analyse_produits WHERE COALESCE(Alerte_Rupture, 0) = 1")
         nb_critiques = _scalar(conn, "SELECT COUNT(*) FROM alertes_critiques_best_sellers")
         nb_inflation = _scalar(conn, "SELECT COUNT(*) FROM analyse_produits WHERE Tendance_Prix = 'Hausse ↗'")
         nb_kitting = _scalar(conn, "SELECT COUNT(*) FROM ne_pas_vendre_seul")
         nb_best = _scalar(conn, "SELECT COUNT(*) FROM best_sellers")
         nb_dormants = _scalar(conn, "SELECT COUNT(*) FROM dormants")
         nb_slow = _scalar(conn, "SELECT COUNT(*) FROM slow_moving")
+        nb_inactifs_sans_stock = _safe_scalar(conn, "analyse_produits", "SELECT COUNT(*) FROM analyse_produits WHERE COALESCE(Est_Inactif_Sans_Stock, 0) = 1")
         nb_paires = _scalar(conn, "SELECT COUNT(*) FROM paires_frequentes")
-        nb_candidates = _scalar(conn, "SELECT COUNT(*) FROM bundle_candidates")
-        nb_fallback = _scalar(conn, "SELECT COUNT(*) FROM bundles_fallback")
-        nb_bundles_cache = _scalar(conn, "SELECT COUNT(*) FROM bundles_ia_cache")
-        nb_bundles_ia = _scalar(conn, "SELECT COUNT(*) FROM bundles_ia_cache WHERE COALESCE(IA_Utilisee, 0) = 1")
-        cash_recovery = _scalar(conn, "SELECT COALESCE(SUM(Gain_Tresorerie_Estime), 0) FROM bundles_ia_cache", default=0.0)
+        nb_bundles_cache_ia = _safe_scalar(conn, "bundles_ia_cache", "SELECT COUNT(*) FROM bundles_ia_cache WHERE COALESCE(IA_Utilisee, 0) = 1")
+        nb_bundles_fallback = _safe_scalar(conn, "bundles_fallback", "SELECT COUNT(*) FROM bundles_fallback")
+        nb_bundles_ia = nb_bundles_cache_ia if nb_bundles_cache_ia else nb_bundles_fallback
+        cash_cache = _safe_scalar(conn, "bundles_ia_cache", "SELECT COALESCE(SUM(Gain_Tresorerie_Estime), 0) FROM bundles_ia_cache", default=0.0)
+        cash_fallback = _safe_scalar(conn, "bundles_fallback", "SELECT COALESCE(SUM(Gain_Tresorerie_Estime), 0) FROM bundles_fallback", default=0.0)
+        cash_recovery = cash_cache if cash_cache else cash_fallback
         destock_global = _scalar(
             conn,
             """
@@ -214,23 +254,29 @@ def get_kpis_globaux():
             default=0.0,
         )
 
+        scoring_dormance_total = _safe_scalar(conn, "scoring_dormance", "SELECT COUNT(*) FROM scoring_dormance")
+        alertes_dormance = _safe_scalar(conn, "alertes_dormance", "SELECT COUNT(*) FROM alertes_dormance")
+        score_dormance_moyen = _safe_scalar(conn, "scoring_dormance", "SELECT COALESCE(AVG(Score_Dormance_Metier), 0) FROM scoring_dormance", default=0.0)
+
     return {
         "total_references": total_refs,
-        "ca_global_achat": round(float(ca_global), 2),
+        "references_pertinentes_approvisionnement": nb_pertinent_supply,
         "alertes_rupture": nb_ruptures,
         "alertes_critiques_bestseller": nb_critiques,
+        "best_sellers": nb_best,
+        "slow_moving": nb_slow,
+        "dormants": nb_dormants,
+        "references_inactives_sans_stock": nb_inactifs_sans_stock,
         "alertes_inflation": nb_inflation,
         "produits_kitting": nb_kitting,
-        "best_sellers": nb_best,
-        "dormants": nb_dormants,
-        "slow_moving": nb_slow,
         "paires_cross_selling": nb_paires,
-        "bundle_candidates": nb_candidates,
-        "bundles_fallback": nb_fallback,
-        "bundles_cache": nb_bundles_cache,
         "bundles_ia": nb_bundles_ia,
+        "bundles_recommandes": nb_bundles_fallback,
         "potentiel_cash_recovery": round(float(cash_recovery), 2),
         "potentiel_destock_global": round(float(destock_global), 2),
+        "scoring_dormance_total": scoring_dormance_total,
+        "alertes_dormance": alertes_dormance,
+        "score_dormance_moyen": round(float(score_dormance_moyen), 4),
     }
 
 
@@ -296,13 +342,33 @@ def get_alertes_ruptures():
             """
             SELECT
                 "Référence", Nom, Classe, Stock_Total, Unites_365j,
-                Vitesse_Vente_Jour, Jours_Couverture, Date_Commande_Ideale,
-                Statut_Commande, Commande_Aujourdhui, Alerte_Critique_BestSeller,
+                Vitesse_Vente_Jour, Jours_Couverture, Alerte_Critique_BestSeller,
                 "Remise_Suggérée", "Remise_Suggérée_Pct"
             FROM analyse_produits
             WHERE Alerte_Rupture = 1
-            ORDER BY Commande_Aujourdhui DESC, Alerte_Critique_BestSeller DESC, Jours_Couverture ASC
+            ORDER BY Alerte_Critique_BestSeller DESC, Jours_Couverture ASC, Stock_Total ASC
             """,
+        )
+
+
+@app.get("/api/ruptures-exclues")
+def get_ruptures_exclues(limite: int = Query(default=200, ge=1, le=20000)):
+    with closing(_get_conn()) as conn:
+        return _safe_rows(
+            conn,
+            "analyse_produits",
+            """
+            SELECT
+                "Référence", Nom, "Catégorie", Classe, Stock_Total, Unites_365j,
+                Jours_Depuis_Vente, Jours_Couverture,
+                Alerte_Rupture_Brute, Rupture_Bruit_Exclu,
+                Est_Inactif_Sans_Stock, Motif_Rupture_Exclue
+            FROM analyse_produits
+            WHERE COALESCE(Rupture_Bruit_Exclu, 0) = 1
+            ORDER BY Jours_Depuis_Vente DESC, Stock_Total ASC
+            LIMIT ?
+            """,
+            (int(limite),),
         )
 
 
@@ -314,10 +380,9 @@ def get_alertes_critiques_best_sellers():
             """
             SELECT
                 "Référence", Nom, Classe, Stock_Total, Vitesse_Vente_Jour,
-                Jours_Couverture, Date_Commande_Ideale, Statut_Commande,
-                Commande_Aujourdhui, En_Rupture_Totale, Alerte_Critique_BestSeller
+                Jours_Couverture, En_Rupture_Totale, Alerte_Critique_BestSeller
             FROM alertes_critiques_best_sellers
-            ORDER BY Commande_Aujourdhui DESC, Jours_Couverture ASC
+            ORDER BY Jours_Couverture ASC, Stock_Total ASC
             """,
         )
 
@@ -347,8 +412,7 @@ def get_alertes_inflation():
             SELECT
                 "Référence", Nom, Prix_Achat_Moyen, Prix_Achat_Dernier,
                 Variation_Prix_Achat_Pct, Tendance_Prix, Inflation_En_Hausse,
-                Stock_Total, Date_Commande_Ideale, Statut_Commande,
-                "Remise_Suggérée", "Remise_Suggérée_Pct",
+                Stock_Total, "Remise_Suggérée", "Remise_Suggérée_Pct",
                 Prix_Vente_Suggere, Marge_Suggeree_Pct
             FROM analyse_produits
             WHERE Tendance_Prix = 'Hausse ↗'
@@ -462,21 +526,10 @@ def get_tous_les_produits(
         rows = _rows(
             conn,
             f"""
-            SELECT
-                "Référence", Nom, "Catégorie", Classe, Stock_Total, Unites_365j,
-                Derniere_Vente,
-                Vitesse_Vente_Jour, Jours_Depuis_Vente, Jours_Couverture,
-                Date_Commande_Ideale, Statut_Commande, Commande_Aujourdhui,
-                Prix_Vente_Base, Prix_Achat_Moyen, Prix_Achat_Dernier,
-                Variation_Prix_Achat_Pct, Tendance_Prix, Inflation_En_Hausse,
-                Alerte_Rupture, Alerte_Critique_BestSeller, Ne_Pas_Vendre_Seul,
-                Raison_Ne_Pas_Vendre_Seul,
-                "Remise_Suggérée", "Remise_Suggérée_Pct",
-                Prix_Vente_Suggere, Marge_Suggeree_Pct, Gain_Tresorerie_Estime,
-                CA_365j
+            SELECT *
             FROM analyse_produits
             {where}
-            ORDER BY Commande_Aujourdhui DESC, COALESCE(CA_365j, 0) DESC
+            ORDER BY COALESCE(Alerte_Critique_BestSeller, 0) DESC, COALESCE(CA_365j, 0) DESC
             LIMIT ? OFFSET ?
             """,
             tuple(params) + (limite, offset),
@@ -490,15 +543,48 @@ def get_tous_les_produits(
     }
 
 
-@app.get("/api/produits/{reference}")
+@app.get("/api/produits/{reference:path}/scoring")
+def get_scoring_produit(reference: str):
+    reference = _decode_reference(reference)
+    ref_upper = reference.upper()
+    with closing(_get_conn()) as conn:
+        produit = _rows(
+            conn,
+            'SELECT * FROM analyse_produits WHERE UPPER(TRIM("Référence")) = UPPER(TRIM(?)) LIMIT 1',
+            (ref_upper,),
+        )
+        if not produit:
+            raise HTTPException(status_code=404, detail=f"Produit '{reference}' introuvable.")
+
+        scoring = _safe_rows(
+            conn,
+            "scoring_dormance",
+            """
+            SELECT *
+            FROM scoring_dormance
+            WHERE UPPER(TRIM("Référence")) = UPPER(TRIM(?))
+            LIMIT 1
+            """,
+            (ref_upper,),
+        )
+
+    return {
+        "produit": produit[0],
+        "scoring_dormance": scoring[0] if scoring else None,
+    }
+
+
+
+@app.get("/api/produits/{reference:path}")
 def get_produit(reference: str):
+    reference = _decode_reference(reference)
     ref_upper = reference.upper()
 
     with closing(_get_conn()) as conn:
         produits = _rows(
             conn,
             """
-            SELECT "Référence", Nom, "Catégorie", Classe
+            SELECT *
             FROM analyse_produits
             WHERE "Référence" = ?
             """,
@@ -560,8 +646,9 @@ def get_produit(reference: str):
     }
 
 
-@app.get("/api/complementaires/{query}")
+@app.get("/api/complementaires/{query:path}")
 def get_complementaires(query: str):
+    query = _decode_reference(query)
     with closing(_get_conn()) as conn:
         produits = _rows(
             conn,
@@ -723,6 +810,86 @@ def get_complementaires(query: str):
             "preuve_historique": sum(1 for c in complementaires if c["source"] == "Preuve marché (historique)"),
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Endpoints Scoring métier — dormance et déstockage
+# ---------------------------------------------------------------------------
+
+@app.get("/api/scoring/kpis")
+def get_scoring_kpis():
+    with closing(_get_conn()) as conn:
+        run_meta = _safe_rows(conn, "pipeline_run_meta", "SELECT * FROM pipeline_run_meta LIMIT 1")
+        metrics = _safe_rows(conn, "scoring_metrics", "SELECT * FROM scoring_metrics")
+
+        total_scored = _safe_scalar(conn, "scoring_dormance", "SELECT COUNT(*) FROM scoring_dormance")
+        alertes_dormance = _safe_scalar(conn, "alertes_dormance", "SELECT COUNT(*) FROM alertes_dormance")
+        score_moyen = _safe_scalar(conn, "scoring_dormance", "SELECT COALESCE(AVG(Score_Dormance_Metier), 0) FROM scoring_dormance", default=0.0)
+        score_max = _safe_scalar(conn, "scoring_dormance", "SELECT COALESCE(MAX(Score_Dormance_Metier), 0) FROM scoring_dormance", default=0.0)
+        stock_prioritaire = _safe_scalar(
+            conn,
+            "alertes_dormance",
+            "SELECT COALESCE(SUM(Stock_Total), 0) FROM alertes_dormance",
+            default=0.0,
+        )
+
+    return {
+        "methode": "Scoring métier explicable",
+        "cible": "Score_Dormance_Metier",
+        "total_scored": total_scored,
+        "alertes_dormance": alertes_dormance,
+        "score_dormance_moyen": round(float(score_moyen), 4),
+        "score_dormance_max": round(float(score_max), 4),
+        "stock_total_prioritaire": round(float(stock_prioritaire), 2),
+        "run_meta": run_meta[0] if run_meta else None,
+        "scoring_metrics": metrics,
+    }
+
+
+@app.get("/api/scoring/dormance")
+def get_scoring_dormance(
+    limite: int = Query(default=200, ge=1, le=20000),
+    only_alertes: bool = Query(default=False),
+):
+    table = "alertes_dormance" if only_alertes else "scoring_dormance"
+    with closing(_get_conn()) as conn:
+        return _safe_rows(
+            conn,
+            table,
+            f"""
+            SELECT *
+            FROM {table}
+            ORDER BY Score_Dormance_Metier DESC, Stock_Total DESC
+            LIMIT ?
+            """,
+            (int(limite),),
+        )
+
+
+@app.get("/api/scoring/alertes-dormance")
+def get_alertes_dormance(limite: int = Query(default=200, ge=1, le=20000)):
+    with closing(_get_conn()) as conn:
+        return _safe_rows(
+            conn,
+            "alertes_dormance",
+            """
+            SELECT *
+            FROM alertes_dormance
+            ORDER BY Score_Dormance_Metier DESC, Stock_Total DESC
+            LIMIT ?
+            """,
+            (int(limite),),
+        )
+
+
+@app.get("/api/scoring/metrics")
+def get_scoring_metrics():
+    with closing(_get_conn()) as conn:
+        return _safe_rows(
+            conn,
+            "scoring_metrics",
+            "SELECT * FROM scoring_metrics ORDER BY Cible ASC",
+        )
 
 
 if __name__ == "__main__":

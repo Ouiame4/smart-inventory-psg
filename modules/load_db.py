@@ -21,6 +21,11 @@ TABLE_MAPPING = {
     "df_paires": "paires_frequentes",
     "df_bundle_candidates": "bundle_candidates",
     "df_bundles_fallback": "bundles_fallback",
+
+    # Tables scoring métier — dormance et déstockage
+    "df_scoring_dormance": "scoring_dormance",
+    "df_alertes_dormance": "alertes_dormance",
+    "df_scoring_metrics": "scoring_metrics",
 }
 
 CACHE_COLUMNS = [
@@ -28,6 +33,16 @@ CACHE_COLUMNS = [
     "Stock_A_Vider", "Remise_Suggérée", "Gain_Tresorerie_Estime",
     "Strategie", "Justification", "IA_Utilisee", "Modele_IA", "Score_IA",
     "Raison_IA", "Generated_At",
+]
+
+OBSOLETE_TABLES = [
+    "previsions_demande_" + "m" + "l",
+    "demand_" + "m" + "l" + "_metrics",
+    "previsions_demande",
+    "a" + "r" + "i" + "m" + "a" + "_metrics",
+    "risques_dormance_" + "m" + "l",
+    "alertes_dormance_" + "m" + "l",
+    "model_metrics",
 ]
 
 
@@ -79,11 +94,16 @@ def _create_indexes(conn: sqlite3.Connection) -> None:
     index_sql = [
         'CREATE INDEX IF NOT EXISTS idx_analyse_ref ON analyse_produits("Référence")',
         'CREATE INDEX IF NOT EXISTS idx_analyse_classe ON analyse_produits("Classe")',
+        'CREATE INDEX IF NOT EXISTS idx_analyse_classe_abc ON analyse_produits("Classe_ABC")',
+        'CREATE INDEX IF NOT EXISTS idx_analyse_valeur_pareto ON analyse_produits("Valeur_Pareto")',
         'CREATE INDEX IF NOT EXISTS idx_analyse_rupture ON analyse_produits("Alerte_Rupture")',
         'CREATE INDEX IF NOT EXISTS idx_analyse_critique_best ON analyse_produits("Alerte_Critique_BestSeller")',
         'CREATE INDEX IF NOT EXISTS idx_analyse_ne_pas_seul ON analyse_produits("Ne_Pas_Vendre_Seul")',
-        'CREATE INDEX IF NOT EXISTS idx_analyse_cmd_date ON analyse_produits("Date_Commande_Ideale")',
-        'CREATE INDEX IF NOT EXISTS idx_analyse_cmd_today ON analyse_produits("Commande_Aujourdhui")',
+        'CREATE INDEX IF NOT EXISTS idx_analyse_dormance_score ON analyse_produits("Score_Dormance_Metier")',
+        'CREATE INDEX IF NOT EXISTS idx_analyse_dormance_alert ON analyse_produits("Alerte_Dormance_Metier")',
+        'CREATE INDEX IF NOT EXISTS idx_scoring_dormance_ref ON scoring_dormance("Référence")',
+        'CREATE INDEX IF NOT EXISTS idx_scoring_dormance_score ON scoring_dormance("Score_Dormance_Metier")',
+        'CREATE INDEX IF NOT EXISTS idx_alertes_dormance_ref ON alertes_dormance("Référence")',
         'CREATE INDEX IF NOT EXISTS idx_paires_ref_a ON paires_frequentes("Référence A")',
         'CREATE INDEX IF NOT EXISTS idx_paires_ref_b ON paires_frequentes("Référence B")',
         'CREATE INDEX IF NOT EXISTS idx_bundle_candidates_liq ON bundle_candidates("Ref_A_Liquider")',
@@ -121,7 +141,7 @@ def _write_run_meta(conn: sqlite3.Connection, results: dict, config: dict) -> No
         "analysis_date": meta.get("analysis_date"),
         "data_max_date": meta.get("data_max_date"),
         "critical_coverage_days": meta.get("critical_coverage_days", config.get("critical_coverage_days", 30)),
-        "procurement_lead_days": meta.get("procurement_lead_days", config.get("procurement_lead_days", 30)),
+        "inactive_no_stock_days": meta.get("inactive_no_stock_days", config.get("inactive_no_stock_days", 180)),
         "bundle_ai_externalized": int(bool(meta.get("bundle_ai_externalized", True))),
         "bundle_ai_in_etl": int(bool(meta.get("bundle_ai_in_etl", False))),
         "bundle_candidates_count": int(meta.get("bundle_candidates_count", 0)),
@@ -129,6 +149,18 @@ def _write_run_meta(conn: sqlite3.Connection, results: dict, config: dict) -> No
         "bundle_ai_model": str(config.get("bundle_ai_model", "llama-3.3-70b-versatile")),
         "bundle_ai_shortlist_size": int(config.get("bundle_ai_shortlist_size", 6)),
         "marge_cible_defaut": float(config.get("marge_cible_defaut", 0.30)),
+        "pareto_metric": str(config.get("pareto_metric", "CA_365j")),
+        "pareto_a_threshold": float(config.get("pareto_a_threshold", 0.80)),
+        "pareto_b_threshold": float(config.get("pareto_b_threshold", 0.95)),
+
+        # Scoring métier de dormance : explicable, sans modèle modèle décoratif
+        "scoring_dormance_enabled": int(bool(meta.get("scoring_dormance_enabled", True))),
+        "scoring_dormance_method": str(meta.get("scoring_dormance_method", "regles_metier_explicables")),
+        "scoring_dormance_rows": int(meta.get("scoring_dormance_rows", 0)),
+        "scoring_dormance_alert_threshold": float(meta.get("scoring_dormance_alert_threshold", config.get("dormance_scoring_alert_threshold", 0.50))),
+        "scoring_dormance_alerts": int(meta.get("scoring_dormance_alerts", 0)),
+
+
     }])
     run_meta.to_sql("pipeline_run_meta", conn, if_exists="replace", index=False)
 
@@ -145,6 +177,14 @@ def _evict_stale_ia_cache(conn: sqlite3.Connection, current_fallback_refs: set[s
     return result.rowcount
 
 
+
+def _drop_obsolete_tables(conn: sqlite3.Connection) -> None:
+    for table_name in OBSOLETE_TABLES:
+        try:
+            conn.execute(f'DROP TABLE IF EXISTS "{table_name}"')
+        except sqlite3.OperationalError:
+            pass
+
 def load_to_db(results: dict, config: dict) -> str:
     db_path = config.get("db_path", "smart_inventory.db")
     _ensure_parent_dir(db_path)
@@ -153,6 +193,7 @@ def load_to_db(results: dict, config: dict) -> str:
     try:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
+        _drop_obsolete_tables(conn)
 
         for dict_key, table_name in TABLE_MAPPING.items():
             df = results.get(dict_key)

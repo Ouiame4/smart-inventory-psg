@@ -76,20 +76,6 @@ def _resolve_data_max_date(df_clean: pd.DataFrame, fallback: pd.Timestamp) -> pd
     dt = pd.to_datetime(df_clean["Date"], errors="coerce").max()
     return pd.Timestamp(dt).normalize() if not pd.isna(dt) else fallback
 
-def _compute_date_commande_et_statut(stock_total: float, jours_couverture: float, analysis_date: pd.Timestamp, lead_time: int) -> tuple[str, str, bool]:
-    stock_total = 0.0 if pd.isna(stock_total) else float(stock_total)
-    jours_couverture = 9999.0 if pd.isna(jours_couverture) else float(jours_couverture)
-
-    if jours_couverture >= 365 or jours_couverture >= 9999:
-        return ("Pas d'achat requis", "Pas d'achat requis", False)
-    if stock_total <= 0:
-        return (analysis_date.strftime("%Y-%m-%d"), "Rupture - commander aujourd'hui", True)
-    if jours_couverture <= lead_time:
-        return (analysis_date.strftime("%Y-%m-%d"), "Commander aujourd'hui", True)
-    jours_avant_commande = max(0, int(round(jours_couverture - lead_time)))
-    date_cmd = analysis_date + pd.Timedelta(days=jours_avant_commande)
-    return (date_cmd.strftime("%Y-%m-%d"), "Commande planifiée", False)
-
 def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
         if value is None:

@@ -34,6 +34,27 @@ def _env_str(name: str, default: str = "") -> str:
     return default if value is None else value.strip()
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = _env_str(name, "")
+    if not value:
+        return default
+    return value.lower() in {"1", "true", "vrai", "oui", "yes", "y", "o"}
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(_env_str(name, str(default)))
+    except Exception:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(_env_str(name, str(default)))
+    except Exception:
+        return default
+
+
 DATA_DIR = os.path.join(BASE_DIR, "data")
 
 
@@ -49,7 +70,15 @@ def _build_config(fichier_warehouse: str, fichier_mbtek: str) -> dict:
         "db_path": os.path.join(BASE_DIR, "output", "smart_inventory.db"),
         "apriori_min_support": 5,
         "critical_coverage_days": 30,
-        "procurement_lead_days": 30,
+        "inactive_no_stock_days": _env_int("PSG_INACTIVE_NO_STOCK_DAYS", 180),
+
+
+        # Classification Pareto ABC + Dormants
+        # CA_365j = Unites_365j × coût moyen ; fallback automatique sur Unites_365j si coûts absents.
+        "pareto_metric": _env_str("PSG_PARETO_METRIC", "CA_365j"),
+        "pareto_a_threshold": _env_float("PSG_PARETO_A_THRESHOLD", 0.80),
+        "pareto_b_threshold": _env_float("PSG_PARETO_B_THRESHOLD", 0.95),
+
         "web_pricing_enabled": False,
         "remise_prix_max_pct": 50.0,
         "remise_bestseller_max": 20.0,
@@ -60,6 +89,10 @@ def _build_config(fichier_warehouse: str, fichier_mbtek: str) -> dict:
         "bundle_ai_enabled": False,
         "bundle_ai_model": _env_str("PSG_LLAMA_MODEL", "llama-3.3-70b-versatile"),
         "bundle_ai_shortlist_size": 6,
+
+        # Scoring métier de dormance : pas de modèle prédictif décoratif.
+        "dormance_scoring_alert_threshold": _env_float("PSG_DORMANCE_SCORING_ALERT_THRESHOLD", 0.50),
+
     }
 
 
@@ -78,7 +111,7 @@ def run_pipeline() -> int:
     config = _build_config(fichier_warehouse, fichier_mbtek)
 
     print("=" * 70)
-    print("      SMART INVENTORY : PIPELINE ANALYTIQUE RAPIDE (IA EXTERNALISÉE)")
+    print("      SMART INVENTORY : PIPELINE ANALYTIQUE + SCORING")
     print("=" * 70)
     print("📂 Sources détectées :")
     print(f"   - {os.path.basename(fichier_warehouse)}")
@@ -101,6 +134,13 @@ def run_pipeline() -> int:
     nb_critiques = len(results.get("df_alertes_critiques_best_sellers")) if results.get("df_alertes_critiques_best_sellers") is not None else 0
     nb_kitting = len(results.get("df_ne_pas_vendre_seul")) if results.get("df_ne_pas_vendre_seul") is not None else 0
 
+    df_scoring = results.get("df_scoring_dormance")
+    df_alertes_dormance = results.get("df_alertes_dormance")
+    nb_scoring_alertes = len(df_alertes_dormance) if df_alertes_dormance is not None else 0
+    score_dormance_moyen = float(
+        df_scoring["Score_Dormance_Metier"].fillna(0).mean()
+    ) if df_scoring is not None and not df_scoring.empty and "Score_Dormance_Metier" in df_scoring.columns else 0.0
+
     df_bundles = results.get("df_bundles")
     cash_potential = (
         df_bundles["Gain_Tresorerie_Estime"].sum()
@@ -122,12 +162,16 @@ def run_pipeline() -> int:
     print(f"  Date réelle d'analyse     : {meta.get('analysis_date', '-')}  (= aujourd'hui)")
     print(f"  Dernier mouvement CSV     : {meta.get('data_max_date', '-')}  (ancre des 365j)")
     print(f"  Total Références          : {len(df_analyse):>8,}")
-    print(f"  Best Sellers (Rotation)   : {nb_best:>8,}")
+    print(f"  Pareto ABC métrique       : {config.get('pareto_metric', 'CA_365j')}")
+    print(f"  Best Sellers (Classe A)   : {nb_best:>8,}")
     print(f"  Alertes Rupture (< 30j)   : {nb_ruptures:>8,}")
     print(f"  🚨 Best Sellers Critiques  : {nb_critiques:>8,}")
     print(f"  🚫 Ne Pas Vendre Seul      : {nb_kitting:>8,}")
-    print(f"  Candidats Bundles IA      : {nb_candidates:>8,}")
-    print(f"  Bundles Fallback ETL      : {nb_fallback:>8,}")
+    print(f"  Scoring dormance          : {len(df_scoring) if df_scoring is not None else 0:>8,}")
+    print(f"  Alertes dormance          : {nb_scoring_alertes:>8,}")
+    print(f"  Score dormance moyen      : {score_dormance_moyen:>9.1%}")
+    print(f"  Candidats Bundles         : {nb_candidates:>8,}")
+    print(f"  Bundles recommandés       : {nb_fallback:>8,}")
     print(f"  Potentiel Cash-Recovery   : {cash_potential:>10,.2f} MAD  (bundles)")
     print(f"  Déstockage Total (C+P)    : {destock_total:>10,.2f} MAD  (Slow+Dormants )")
     print("-" * 60)

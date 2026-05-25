@@ -20,7 +20,7 @@ const jbMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: "Smart Inventory | PSG",
-  description: "Plateforme intelligente d'aide à la décision stock, achats, pricing et cash recovery.",
+  description: "Plateforme intelligente d'aide à la décision stock, scoring métier, achats, pricing et cash recovery.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

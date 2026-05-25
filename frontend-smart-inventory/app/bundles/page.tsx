@@ -229,7 +229,7 @@ function BundleCard({ item, validated }: { item: BundleRow; validated: boolean }
 }
 
 /* ══════════════════════════════════════════════════════════════
-   ChatWidget — design Cyber-Ocean, logique inchangée
+   ChatWidget — design Cyber-Ocean
 ══════════════════════════════════════════════════════════════ */
 function ChatWidget() {
   const [open, setOpen]       = useState(false);
@@ -324,7 +324,7 @@ function ChatWidget() {
       {/* Chat panel */}
       {open && (
         <div
-          className="fixed bottom-24 right-6 z-50 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden"
+          className="fixed bottom-24 right-6 z-50 flex w-[500px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden"
           style={{
             borderRadius: "1.25rem",
             border: "1px solid var(--border-strong)",
@@ -351,7 +351,7 @@ function ChatWidget() {
           </div>
 
           {/* Messages */}
-          <div className="flex max-h-80 flex-col gap-3 overflow-y-auto p-4">
+          <div className="flex max-h-[500px] min-h-[300px] flex-col gap-3 overflow-y-auto p-4">
             {messages.map((msg, idx) => (
               <div
                 key={idx}
@@ -523,25 +523,25 @@ export default function BundlesIAPage() {
   }
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-5 p-4 lg:p-5">
 
       {/* ── Hero / header ────────────────────────────────── */}
-      <header className="co-card p-6 relative overflow-hidden">
+      <header className="co-card p-5 relative overflow-hidden">
         {/* Glow décoratif */}
         <div
-          className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full blur-3xl opacity-[0.07]"
+          className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full blur-3xl opacity-[0.06]"
           style={{ background: "#0AD1C8" }}
         />
         <div
-          className="pointer-events-none absolute right-32 bottom-0 h-24 w-24 rounded-full blur-2xl opacity-[0.05]"
+          className="pointer-events-none absolute right-32 bottom-0 h-20 w-20 rounded-full blur-2xl opacity-[0.04]"
           style={{ background: "#45DFB1" }}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="co-section-label">Bundles IA</p>
-            <h1 className="co-h2">Activez les bundles qui libèrent le plus de cash.</h1>
-            <p className="co-desc">
+            <h1 className="co-h2 text-[1.35rem] leading-tight">Activez les bundles qui libèrent le plus de cash.</h1>
+            <p className="mt-1 text-sm co-text-dim">
               La page concentre les bundles validés, la performance estimée et un assistant
               pour proposer des complémentaires à partir des signaux marché.
             </p>
@@ -552,7 +552,7 @@ export default function BundlesIAPage() {
             <button
               onClick={() => loadAll(true)}
               disabled={generating || loading}
-              className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-all duration-200 co-text-muted"
+              className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-200 co-text-muted"
               style={{
                 border: "1px solid var(--border)",
                 background: "var(--surface-subtle)",
@@ -573,7 +573,7 @@ export default function BundlesIAPage() {
             <button
               onClick={validateAllHeuristics}
               disabled={generating}
-              className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all duration-200 disabled:opacity-60"
+              className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-all duration-200 disabled:opacity-60"
               style={{
                 border: "1px solid rgba(10,209,200,0.22)",
                 background: "rgba(10,209,200,0.1)",

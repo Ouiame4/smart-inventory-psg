@@ -1,137 +1,110 @@
 # Smart Inventory — Prime Synergy Group
 
-Plateforme web intelligente de gestion des stocks pour l'aide à la décision d'achat, la prévention des ruptures, l'analyse des produits, le cross-selling, les bundles IA et le pilotage de la dynamique commerciale (flux d'Entrées/Sorties).
+## À propos du projet
 
-## 1) Prérequis
+**Smart Inventory PSG** est une plateforme analytique de bout en bout pour le pilotage des stocks B2B de Prime Synergy Group : vidéosurveillance, réseaux, câblage et contrôle d’accès.
 
-### Backend
-- Python 3.10 ou 3.11
-- pip
-- Accès Internet pour le modèle Groq
-- Clé API Groq
+La solution transforme les mouvements ERP en indicateurs opérationnels exploitables pour :
 
-### Frontend
-- Node.js 18 ou 20
-- npm
+- protéger les références stratégiques ;
+- réduire les ruptures opérationnelles ;
+- identifier les dormants et les slow moving ;
+- proposer des remises de déstockage ;
+- détecter les opportunités de cross-selling et de bundles ;
+- fournir une interface décisionnelle claire via FastAPI et Next.js.
 
-## 2) Structure de l'Architecture (Clean Code)
+## Fonctionnalités principales
 
-Le projet adopte une architecture modulaire pour séparer les responsabilités logiques (ETL) :
+### Ingestion et pipeline
 
-- `PFE_Smart_Inventory/`
-  - `start.bat` (Lanceur global pour les serveurs et l'ETL)
-  - `run_pipeline.py` (Script automatisé pour l'ingestion et la transformation)
-  - `auto_ingestion.py`
-  - `main_etl.py` (Orchestrateur principal)
-  - `api.py` (Backend FastAPI)
-  - `requirements.txt`
-  - `.env`
-  - `modules/`
-  - `data/` (Fichiers CSV bruts)
-  - `output/` (Base SQLite et rapport Excel)
-  - `frontend-smart-inventory/`
-    - `.env.example`
-    - `package.json`
-    - `app/`, `components/`, `lib/`
+- Extraction automatisée des mouvements depuis l’ERP.
+- Fusion des données WAREHOUSE et MBTEK.
+- Nettoyage, normalisation et historisation.
+- Génération d’un rapport Excel et synchronisation SQLite.
 
-## 3) Configuration des variables d'environnement
+### Classification catalogue
 
-### Backend
-À la racine du projet backend, créer un fichier `.env`.
-Exemple :
-```env
-GROQ_API_KEY=YOUR_GROQ_API_KEY_HERE
-PSG_LLAMA_MODEL=llama-3.3-70b-versatile
+- Classification Pareto ABC sur la valeur de rotation annuelle.
+- Séparation claire des familles métier :
+  - Best Sellers ;
+  - Normaux ;
+  - Slow Moving ;
+  - Dormants.
+
+### Approvisionnement
+
+- Calcul de la vitesse de vente.
+- Calcul de la couverture historique.
+- Détection des ruptures opérationnelles.
+- Priorisation des Best Sellers critiques.
+- Exclusion des dormants et des références inactives sans stock pour éviter les fausses alertes.
+
+### Dormance et déstockage
+
+- Scoring métier explicable basé sur :
+  - stock disponible ;
+  - ventes sur 365 jours ;
+  - inactivité ;
+  - classe Pareto ;
+  - valeur immobilisée ;
+  - potentiel de récupération de trésorerie.
+- Segmentation :
+  - dormance confirmée ;
+  - slow moving à traiter ;
+  - inactif sans stock ;
+  - produit actif hors dormance.
+- Recommandations de déstockage, remises et bundles.
+
+### Pricing
+
+- Suivi des hausses de coût d’achat.
+- Calcul du prix de vente suggéré.
+- Remises limitées aux cas pertinents de déstockage.
+- Préservation des Best Sellers actifs hors remise de liquidation.
+
+### Cross-selling et bundles
+
+- Analyse de paniers fréquents.
+- Détection des associations de produits.
+- Génération de bundles recommandés.
+- Calcul du potentiel de cash recovery.
+
+## Architecture
+
+```text
+ERP newtechma.com
+→ Ingestion automatisée
+→ Pipeline ETL Python / Pandas
+→ Analyse Pareto, approvisionnement, scoring, pricing, bundles
+→ SQLite
+→ FastAPI
+→ Dashboard Next.js
 ```
 
-### Frontend
-Dans le dossier `frontend-smart-inventory`, créer un fichier `.env.example`.
-
-Exemple :
-```env
-NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
-```
-
-## 4) Installation du backend
-
-Ouvrir un terminal dans le dossier :
-
-```bash
-C:\Users\pc\Desktop\PFE_Smart_Inventory
-```
-
-Installer les dépendances Python :
+## Installation backend
 
 ```bash
 pip install -r requirements.txt
 playwright install chromium
 ```
-Ouvrir un deuxième terminal dans :
-```bash C:\Users\pc\Desktop\PFE_Smart_Inventory\frontend-smart-inventory ``` et installer les dépendances Node :
+
+## Lancement du pipeline
+
 ```bash
-npm install
-npm install next-themes
-```
-## 5) Lancement du projet (Workflow Automatisé)
-Pour démarrer le projet de manière simple, exécutez le script batch situé à la racine du projet.
-
-Commande de lancement :
-Double-cliquez sur ```bash start.bat ``` ou exécutez-le dans le terminal.
-
-Fonctionnement du script :
-  - Le script vous demandera : "Voulez-vous lancer la mise a jour des donnees (ETL) AVANT de demarrer l'application ? (o/n)".  
-  - Si vous choisissez 'o' (oui) : Le script exécute ```bash run_pipeline.py ```. Ce pipeline lance l'Étape 1 (auto_ingestion.py) puis l'Étape 2 (main_etl.py). Si une erreur se produit durant l'ingestion ou l'ETL, le pipeline est automatiquement interrompu.  
-  - Si vous choisissez 'n' (non) : La mise à jour est ignorée et l'application utilisera les données existantes.  
-  - Une fois cette étape passée, le lanceur démarre l'API FastAPI (sur ```bash http://127.0.0.1:8000```) dans une nouvelle fenêtre de terminal.  
-  - Il démarre simultanément le Frontend Next.js (sur ```bash http://localhost:3000```) dans une autre nouvelle fenêtre.  
-  - Vous pouvez ensuite fermer la fenêtre principale du lanceur.
-
-
-## 6) Lancement manuel (Alternative)
-
-Si vous souhaitez exécuter les éléments séparément :
-
-  - Mise à jour des données : Exécutez ```bash python run_pipeline.py ``` à la racine pour lancer l'ingestion et l'ETL de façon sécurisée.  
-
-  - Backend API : Exécutez ```bash python -m uvicorn api:app --reload ``` à la racine du projet.
-
-  - Frontend : Naviguez dans frontend-smart-inventory et exécutez ```bash npm run dev```.
-
-
-## 7) Remarques importantes
-
-- La vraie clé API Groq ne doit jamais être partagée dans le dépôt.
-- Le fichier `.env` backend ne doit pas être versionné.
-- Le fichier `.env.example` frontend ne doit pas être versionné.
-- Le modèle IA utilisé par défaut est `llama-3.3-70b-versatile`.
-
-## 8) Dépannage rapide
-
-### L'API ne démarre pas
-Vérifier que vous êtes bien dans :
-```bash
-C:\Users\pc\Desktop\PFE_Smart_Inventory
+python main_etl.py
 ```
 
-Puis relancer :
+## Lancement API
+
 ```bash
 python -m uvicorn api:app --reload
 ```
 
-### Le frontend ne charge pas les données
-Vérifier que :
-- l'API tourne bien sur `http://127.0.0.1:8000`
-- `NEXT_PUBLIC_API_BASE_URL` est bien défini dans `frontend-smart-inventory/.env.local`
+## Lancement frontend
 
-### L'IA Groq ne répond pas
-Vérifier :
-- que `GROQ_API_KEY` est correcte
-- que l'accès Internet fonctionne
-- que le quota Groq n'est pas dépassé
+```bash
+cd frontend-smart-inventory
+npm install
+npm run dev
+```
 
-## 9) Fichiers fournis pour la configuration
-
-- `.env` : exemple backend
-- `frontend-smart-inventory/.env.example` : exemple frontend
-- `requirements.txt` : dépendances Python backend
-- `package.json` : dépendances frontend

@@ -4,12 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  AlertTriangle, Activity, BotIcon, Boxes,
+  AlertTriangle, Activity, BotIcon, Boxes, Target, Moon, Sun,
   LayoutDashboard, Menu, ShoppingCart, Tags, X,
 } from "lucide-react";
 import { apiGet, Kpis } from "@/lib/api";
 import { fmtNumber } from "@/lib/format";
-import ThemeSwitcher from "@/components/ThemeSwitcher";
 
 /* ── Cyber-Ocean Isometric Logo ───────────────────────────── */
 function LogoMark({ size = 40, glow = true }: { size?: number; glow?: boolean }) {
@@ -76,6 +75,7 @@ const NAV = [
   { href: "/approvisionnement", label: "Approvisionnement", Icon: AlertTriangle },
   { href: "/cross-selling",     label: "Cross-selling",     Icon: ShoppingCart },
   { href: "/bundles",           label: "Bundles",           Icon: BotIcon },
+  { href: "/scoring",           label: "Scoring dormance", Icon: Target },
   { href: "/pricing",           label: "Pricing",           Icon: Tags },
   { href: "/pilotage",          label: "Pilotage",          Icon: Activity },
 ];
@@ -83,9 +83,10 @@ const NAV = [
 const TITLES: Record<string, { title: string; subtitle: string }> = {
   "/":                  { title: "Vue d'ensemble",            subtitle: "Lecture consolidée des stocks, achats, pricing et opportunités commerciales." },
   "/catalogue":         { title: "Catalogue analytique",      subtitle: "Consultez chaque référence avec ses signaux de rotation, stock et prix." },
-  "/approvisionnement": { title: "Approvisionnement priorisé",subtitle: "Pilotez les ruptures, la couverture et les dates idéales de commande." },
+  "/approvisionnement": { title: "Approvisionnement priorisé",subtitle: "Pilotez les ruptures opérationnelles et les seuils de couverture critiques." },
   "/cross-selling":     { title: "Cross-selling",             subtitle: "Développez les ventes croisées et sécurisez les packs obligatoires." },
   "/bundles":           { title: "Bundles IA",                subtitle: "Validez les bundles les plus pertinents et activez les actions commerciales." },
+  "/scoring":           { title: "Scoring dormance",        subtitle: "Priorisez la dormance, les slow moving et le déstockage avec des règles métier explicables." },
   "/pricing":           { title: "Pricing intelligence",      subtitle: "Suivez les écarts prix, l'inflation achat et les remises suggérées." },
   "/pilotage":          { title: "Pilotage plateforme",       subtitle: "Surveillez la santé du pipeline, les tables publiées et les indicateurs clés." },
 };
@@ -94,6 +95,63 @@ function getPageMeta(p: string) {
   if (p === "/") return TITLES["/"];
   const m = Object.keys(TITLES).find((k) => k !== "/" && p.startsWith(k));
   return (m && TITLES[m]) || TITLES["/"];
+}
+
+function LocalThemeSwitcher() {
+  const [mounted, setMounted] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  useEffect(() => {
+    const saved = typeof window !== "undefined" ? window.localStorage.getItem("smart-inventory-theme") : null;
+    const initial = saved === "dark" ? "dark" : "light";
+    setTheme(initial);
+    document.documentElement.classList.toggle("dark", initial === "dark");
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    window.localStorage.setItem("smart-inventory-theme", theme);
+  }, [theme, mounted]);
+
+  const isDark = theme === "dark";
+
+  return (
+    <div
+      className="inline-flex items-center gap-1 rounded-full p-1"
+      style={{
+        background: "var(--surface-subtle)",
+        border: "1px solid var(--border)",
+      }}
+      aria-label="Changer le thème"
+    >
+      <button
+        type="button"
+        onClick={() => setTheme("light")}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-full transition-all"
+        style={{
+          background: !isDark ? "var(--brand)" : "transparent",
+          color: !isDark ? "#08343b" : "var(--foreground-muted)",
+        }}
+        aria-label="Thème clair"
+      >
+        <Sun size={14} />
+      </button>
+      <button
+        type="button"
+        onClick={() => setTheme("dark")}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-full transition-all"
+        style={{
+          background: isDark ? "var(--brand)" : "transparent",
+          color: isDark ? "#08343b" : "var(--foreground-muted)",
+        }}
+        aria-label="Thème sombre"
+      >
+        <Moon size={14} />
+      </button>
+    </div>
+  );
 }
 
 /* ── Main component ──────────────────────────────────────── */
@@ -112,6 +170,7 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
       ? (kpis?.alertes_critiques_bestseller || 0) + (kpis?.alertes_rupture || 0)
       : href === "/cross-selling" ? kpis?.produits_kitting || 0
       : href === "/bundles"       ? kpis?.bundles_ia || 0
+      : href === "/scoring"       ? kpis?.alertes_dormance || 0
       : 0;
 
   return (
@@ -136,7 +195,7 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
       <div className="mx-auto flex min-h-screen max-w-[1800px] gap-3 px-3 py-3 lg:px-4" style={{ position: "relative", zIndex: 1 }}>
         {/* ── SIDEBAR (Forcée avec la couleur demandée) ───── */}
         <aside
-          className={`fixed inset-y-3 left-3 z-40 flex w-[268px] flex-col rounded-[1.5rem] transition-transform duration-300 xl:sticky xl:top-3 xl:h-[calc(100vh-1.5rem)] ${
+          className={`fixed inset-y-3 left-3 z-40 flex w-[252px] flex-col rounded-[1.35rem] transition-transform duration-300 xl:sticky xl:top-3 xl:h-[calc(100vh-1.5rem)] ${
             mobileOpen ? "translate-x-0" : "-translate-x-[130%] xl:translate-x-0"
           }`}
           style={{
@@ -146,9 +205,9 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
           }}
         >
           {/* Brand */}
-          <div className="p-5" style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
+          <div className="p-4" style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
             <div className="flex items-center gap-3">
-              <LogoMark size={55} glow={false} />
+              <LogoMark size={48} glow={false} />
               <div className="min-w-0">
                 <p className="text-sm font-bold leading-tight text-white"
                   style={{ fontFamily: "var(--font-outfit, Outfit)", letterSpacing: "-.03em" }}>
@@ -176,7 +235,7 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={href}
                     href={href}
-                    className="group flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm"
+                    className="group flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm"
                     data-active={active ? "true" : undefined}
                     style={{
                       border: `1px solid ${active ? "rgba(10,209,200,0.12)" : "transparent"}`,
@@ -215,7 +274,7 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
           </nav>
 
           {/* Sidebar footer */}
-          <div className="p-4" style={{ borderTop: "1px solid rgba(255,255,255,0.04)" }}>
+          <div className="p-3" style={{ borderTop: "1px solid rgba(255,255,255,0.04)" }}>
             <div className="flex items-center gap-2.5 rounded-xl p-3"
               style={{ background: "rgba(10,209,200,0.04)", border: "1px solid rgba(10,209,200,0.08)" }}>
               <LogoMark size={22} glow={false} />
@@ -235,18 +294,16 @@ export default function NavShell({ children }: { children: React.ReactNode }) {
         {/* ── MAIN CONTENT ──────────────────────────────────── */}
         <div className="min-w-0 flex-1">
           {/* Top header */}
-          <header className="glass-panel sticky top-3 z-30 mb-4 rounded-[1.4rem] px-6 py-4 fade-up">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="section-title">{pageMeta.title}</p>
-                <p className="page-subtitle mt-1 max-w-2xl">{pageMeta.subtitle}</p>
+          <header className="glass-panel sticky top-3 z-30 mb-3 rounded-[1.15rem] px-4 py-3 fade-up">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="section-title leading-none">{pageMeta.title}</p>
+                <p className="page-subtitle mt-1 hidden max-w-3xl truncate text-xs md:block">{pageMeta.subtitle}</p>
               </div>
-              <div className="flex items-center gap-3">
-                {/* Theme switcher */}
-                <ThemeSwitcher />
-                {/* Brand pill */}
+              <div className="flex shrink-0 items-center gap-2">
+                <LocalThemeSwitcher />
                 <div className="hidden xl:flex items-center gap-2">
-                  <span className="text-[11px] font-semibold rounded-full px-3 py-1"
+                  <span className="text-[10px] font-semibold rounded-full px-3 py-1"
                     style={{
                       background: "rgba(10,209,200,0.08)",
                       border: "1px solid rgba(10,209,200,0.18)",

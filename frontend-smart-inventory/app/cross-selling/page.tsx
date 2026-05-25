@@ -36,23 +36,25 @@ export default function CrossSellingPage() {
   if (error)   return <div className="p-8 text-rose-400 bg-rose-500/10 rounded-2xl border border-rose-500/20">{error}</div>;
 
   return (
-    <div className="space-y-8 p-6">
-      <section className="co-card p-8">
-        <p className="co-section-label">Cross-selling & kitting</p>
-        <h2 className="co-h2">Transformez les corrélations panier en leviers de vente concrets.</h2>
-        <p className="co-desc">
-          Cette page aide les commerciaux à pousser les bonnes associations et à contrôler les références qui ne doivent jamais être vendues seules.
-        </p>
+    <div className="space-y-5 p-4 lg:p-5">
+      <section className="co-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="co-section-label">Cross-selling & kitting</p>
+            <h2 className="mt-1 text-xl font-bold leading-tight co-text-primary">Paires fréquentes et packs obligatoires.</h2>
+            <p className="mt-1 text-sm co-text-dim">Transformez les corrélations panier en actions commerciales simples.</p>
+          </div>
+        </div>
       </section>
 
-      <section className="grid gap-5 md:grid-cols-2">
+      <section className="grid gap-4 md:grid-cols-2">
         <KpiCard title="Paires fréquentes"  value={fmtNumber(paires.length)}  subtitle="Associations détectées dans les paniers" color="#0AD1C8" Icon={ShoppingCart} />
         <KpiCard title="Pack obligatoire"   value={fmtNumber(kitting.length)} subtitle="Produits à vendre avec complément"        color="#f59e0b" Icon={PackagePlus}  />
       </section>
 
       {/* Paires fréquentes */}
-      <section className="co-card p-6">
-        <div className="mb-5 flex items-center justify-between">
+      <section className="co-card p-5">
+        <div className="mb-4 flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold tracking-tight co-text-primary">Paires fréquentes à pousser</h2>
             <p className="mt-1 text-xs font-medium co-text-dim">Lecture commerciale des paniers les plus récurrents</p>
@@ -96,8 +98,8 @@ export default function CrossSellingPage() {
       </section>
 
       {/* Produits à ne pas vendre seuls */}
-      <section className="co-card p-6">
-        <div className="mb-5 flex items-center justify-between">
+      <section className="co-card p-5">
+        <div className="mb-4 flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold tracking-tight co-text-primary">Produits à ne pas vendre seuls</h2>
             <p className="mt-1 text-xs font-medium co-text-dim">Contrôle des accessoires et éléments packagés</p>

@@ -46,15 +46,24 @@ COLS_ANALYSE = [
     ("Référence", 18, "Réf.", None),
     ("Nom", 38, "Désignation", None),
     ("Catégorie", 18, "Catégorie", None),
-    ("Classe", 16, "Classe Pareto", None),
+    ("Classe", 16, "Classe métier", None),
+    ("Classe_ABC", 10, "ABC", None),
+    ("Valeur_Pareto", 14, "Valeur Pareto", "#,##0.00"),
+    ("Pct_Cumul", 12, "% Cumul ABC", "0.0%"),
+    ("Metric_Pareto", 14, "Métrique ABC", None),
     ("Stock_Total", 12, "Stock Global", "0"),
     ("Unites_365j", 12, "Ventes 365j", "0"),
     ("Vitesse_Vente_Jour", 14, "Vitesse/Jour", "0.00"),
     ("Jours_Depuis_Vente", 14, "Jours Inactif", "0"),
     ("Jours_Couverture", 15, "Couverture (J)", "0"),
-    ("Date_Commande_Ideale", 16, "Date Cmd Idéale", None),
-    ("Statut_Commande", 22, "Statut Commande", None),
-    ("Commande_Aujourdhui", 16, "Commande Aujourd'hui", None),
+
+    # --- SCORING MÉTIER : DORMANCE ET DÉSTOCKAGE ---
+    ("Score_Dormance_Metier", 18, "Score Dormance", "0.0%"),
+    ("Niveau_Priorite_Dormance", 22, "Priorité Dormance", None),
+    ("Segment_Dormance_Metier", 22, "Segment Dormance", None),
+    ("Action_Dormance_Metier", 34, "Action Dormance", None),
+    ("Alerte_Dormance_Metier", 18, "Alerte Dormance", None),
+    ("Methode_Scoring_Dormance", 32, "Méthode Scoring", None),
     
     # --- LES NOUVELLES COLONNES FINANCIÈRES SONT ICI ---
     ("Prix_Achat_Moyen", 14, "Coût Achat Moyen", "#,##0.00"),
@@ -136,8 +145,43 @@ COLS_BUNDLES = [
     ("Gain_Tresorerie_Estime", 18, "Cash Récupéré", "#,##0.00"),
 ]
 
-_FLAG_COLS = {"Alerte_Rupture", "Alerte_Critique_BestSeller", "Ne_Pas_Vendre_Seul", "Inflation_En_Hausse", "Commande_Aujourdhui", "IA_Utilisee"}
-_CENTER_COLS = {"Classe", "Référence", *_FLAG_COLS}
+COLS_DORMANCE_SCORING = [
+    ("Référence", 18, "Réf.", None),
+    ("Nom", 38, "Désignation", None),
+    ("Catégorie", 20, "Catégorie", None),
+    ("Classe", 18, "Classe", None),
+    ("Stock_Total", 12, "Stock", "0"),
+    ("Unites_365j", 12, "Ventes 365j", "0"),
+    ("Jours_Depuis_Vente", 14, "Jours Inactif", "0"),
+    ("Jours_Couverture", 14, "Couverture", "0"),
+    ("Score_Dormance_Metier", 20, "Score Dormance", "0.0%"),
+    ("Niveau_Priorite_Dormance", 24, "Priorité", None),
+    ("Segment_Dormance_Metier", 24, "Segment", None),
+    ("Action_Dormance_Metier", 42, "Action Recommandée", None),
+    ("Alerte_Dormance_Metier", 16, "Alerte", None),
+    ("Methode_Scoring_Dormance", 32, "Méthode", None),
+]
+
+COLS_SCORING_METRICS = [
+    ("Module", 18, "Module", None),
+    ("Cible", 26, "Cible", None),
+    ("Methode", 30, "Méthode", None),
+    ("Metrique_1", 18, "Paramètre 1", None),
+    ("Valeur_1", 18, "Valeur 1", None),
+    ("Metrique_2", 18, "Paramètre 2", None),
+    ("Valeur_2", 18, "Valeur 2", None),
+    ("Metrique_3", 18, "Paramètre 3", None),
+    ("Valeur_3", 18, "Valeur 3", None),
+    ("Nb_Produits", 14, "Produits", "0"),
+]
+
+
+
+_FLAG_COLS = {
+    "Alerte_Rupture", "Alerte_Critique_BestSeller", "Ne_Pas_Vendre_Seul",
+    "Inflation_En_Hausse", "IA_Utilisee", "Alerte_Dormance_Metier",
+}
+_CENTER_COLS = {"Classe", "Classe_ABC", "Référence", *_FLAG_COLS}
 
 
 def _ensure_parent_dir(path: str) -> None:
@@ -172,12 +216,16 @@ def _is_true_like(value) -> bool:
 
 
 def _autofit_row_fill(row_data: pd.Series) -> PatternFill:
+    if _is_true_like(row_data.get("Alerte_Critique_BestSeller_Scoring", False)):
+        return _fill("F5B7B1")
+    if _is_true_like(row_data.get("Alerte_Rupture_Scoring", False)):
+        return _fill("FDEDEC")
     if _is_true_like(row_data.get("Alerte_Critique_BestSeller", False)):
         return _fill("FADBD8")
-    if _is_true_like(row_data.get("Commande_Aujourdhui", False)):
-        return _fill("FFF4CC")
     if _is_true_like(row_data.get("Alerte_Rupture", False)):
         return _fill("FCF3CF")
+    if _is_true_like(row_data.get("Alerte_Dormance_Metier", False)):
+        return _fill("F8D7DA")
     if _is_true_like(row_data.get("Ne_Pas_Vendre_Seul", False)):
         return _fill("E8F8F5")
     return _fill(CLASS_COLORS.get(row_data.get("Classe", ""), "FFFFFF"))
@@ -226,29 +274,46 @@ def _build_summary_sheet(ws, results: dict, config: dict) -> None:
     df_bundles = results.get("df_bundles", pd.DataFrame())
     meta = results.get("meta", {}) or {}
     cash_potential = float(pd.to_numeric(df_bundles.get("Gain_Tresorerie_Estime", pd.Series(dtype=float)), errors="coerce").fillna(0).sum()) if not df_bundles.empty else 0.0
-    achats_today = int(pd.to_numeric(df_analyse.get("Commande_Aujourdhui", pd.Series(dtype=float)), errors="coerce").fillna(0).astype(bool).sum()) if not df_analyse.empty else 0
     bundles_ia_count = int(pd.to_numeric(results.get("df_bundles_ia_cache", pd.DataFrame()).get("IA_Utilisee", pd.Series(dtype=float)), errors="coerce").fillna(0).astype(bool).sum()) if not results.get("df_bundles_ia_cache", pd.DataFrame()).empty else 0
+
+    df_dormance_scoring = results.get("df_scoring_dormance", pd.DataFrame())
+    alertes_dormance_scoring = int(
+        pd.to_numeric(
+            df_dormance_scoring.get("Alerte_Dormance_Metier", pd.Series(dtype=float)),
+            errors="coerce",
+        ).fillna(0).astype(bool).sum()
+    ) if not df_dormance_scoring.empty else 0
+    score_dormance_moyen = float(
+        pd.to_numeric(
+            df_dormance_scoring.get("Score_Dormance_Metier", pd.Series(dtype=float)),
+            errors="coerce",
+        ).fillna(0).mean()
+    ) if not df_dormance_scoring.empty else 0.0
+
     summary_rows = [
         ("Date génération", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         ("Date réelle d'analyse", meta.get("analysis_date", "-")),
         ("Dernier mouvement CSV", meta.get("data_max_date", "-")),
         ("Total références", len(df_analyse)),
+        ("Métrique Pareto ABC", config.get("pareto_metric", meta.get("pareto_metric", "CA_365j"))),
+        ("Seuil A", config.get("pareto_a_threshold", 0.80)),
+        ("Seuil B", config.get("pareto_b_threshold", 0.95)),
         ("Best Sellers", len(results.get("df_best_sellers", pd.DataFrame()))),
         ("Normaux", len(results.get("df_normaux", pd.DataFrame()))),
         ("Slow Moving", len(results.get("df_slow", pd.DataFrame()))),
         ("Dormants", len(results.get("df_dormants", pd.DataFrame()))),
         ("Alertes rupture", len(results.get("df_alertes_rupture", pd.DataFrame()))),
         ("Alertes critiques Best Seller", len(results.get("df_alertes_critiques_best_sellers", pd.DataFrame()))),
-        ("Achats à déclencher aujourd'hui", achats_today),
         ("Produits à ne pas vendre seuls", len(results.get("df_ne_pas_vendre_seul", pd.DataFrame()))),
         ("Paires fréquentes", len(results.get("df_paires", pd.DataFrame()))),
-        ("Bundles fallback ETL", len(results.get("df_bundles_fallback", pd.DataFrame()))),
-        ("Candidats bundles à valider", len(results.get("df_bundle_candidates", pd.DataFrame()))),
-        ("Bundles validés par IA en cache", bundles_ia_count),
-        ("IA externalisée hors ETL", "Oui" if meta.get("bundle_ai_externalized", False) else "Non"),
+        ("Bundles recommandés", len(results.get("df_bundles_fallback", pd.DataFrame()))),
+        ("Candidats bundles", len(results.get("df_bundle_candidates", pd.DataFrame()))),
+        ("Méthode scoring dormance", meta.get("scoring_dormance_method", "regles_metier_explicables")),
+        ("Références scorées dormance", meta.get("scoring_dormance_rows", 0)),
+        ("Alertes dormance scoring", alertes_dormance_scoring),
+        ("Score dormance moyen", score_dormance_moyen),
         ("Potentiel cash recovery", cash_potential),
         ("Seuil couverture critique (jours)", config.get("critical_coverage_days", 30)),
-        ("Lead time achat (jours)", config.get("procurement_lead_days", 30)),
     ]
     _write_title(ws, "Synthèse Smart Inventory", 2)
     ws.column_dimensions["A"].width = 36
@@ -280,31 +345,38 @@ def load_to_excel(results: dict, config: dict) -> str:
     sheet_specs = [
         ("Analyse Produits", results.get("df_analyse"), COLS_ANALYSE, "Inventaire consolidé + alertes + remises"),
         ("Évolution Flux", results.get("df_evolution_flux"), COLS_FLUX_EVOLUTION, "Entrées et Sorties mensuelles"),
-        ("🔥 Best Sellers", results.get("df_best_sellers"), COLS_ANALYSE, "Top 80% du volume"),
-        ("✅ Normaux", results.get("df_normaux"), COLS_ANALYSE, "Rotation 80-95%"),
-        ("🐢 Slow Moving", results.get("df_slow"), COLS_ANALYSE, "Produits à faible rotation"),
-        ("💤 Dormants", results.get("df_dormants"), COLS_ANALYSE, "Aucune vente sur 365 jours"),
+        ("🔥 Best Sellers", results.get("df_best_sellers"), COLS_ANALYSE, "Classe A — top 80% de la valeur de rotation"),
+        ("✅ Normaux", results.get("df_normaux"), COLS_ANALYSE, "Classe B — 80 à 95% cumulés"),
+        ("🐢 Slow Moving", results.get("df_slow"), COLS_ANALYSE, "Classe C — faible contribution active"),
+        ("💤 Dormants", results.get("df_dormants"), COLS_ANALYSE, "Classe D — aucune vente sur 365 jours"),
         ("⚠️ Alertes Rupture", results.get("df_alertes_rupture"), COLS_ANALYSE, "Produits en rupture ou couverture <= seuil"),
         ("🚨 Best Critiques", results.get("df_alertes_critiques_best_sellers"), COLS_ANALYSE, "Best Sellers en tension critique"),
         ("🚫 Ne Pas Vendre Seul", results.get("df_ne_pas_vendre_seul"), COLS_ANALYSE, "Produits à vendre en bundle / kit"),
+        ("💤 Scoring Dormance", results.get("df_scoring_dormance"), COLS_DORMANCE_SCORING, "Priorisation métier de la dormance"),
+        ("🚨 Alertes Dormance", results.get("df_alertes_dormance"), COLS_DORMANCE_SCORING, "Alertes dormance issues du scoring métier"),
+        ("📊 Paramètres Scoring", results.get("df_scoring_metrics"), COLS_SCORING_METRICS, "Paramètres du scoring métier"),
         ("Paires fréquentes", results.get("df_paires"), COLS_PAIRES, "Market Basket Analysis"),
-        ("Candidats Bundles IA", results.get("df_bundle_candidates"), COLS_BUNDLE_CANDIDATES, "Shortlist heuristique à valider par Llama"),
-        ("Bundles Fallback", results.get("df_bundles_fallback"), COLS_BUNDLES, "Fallback métier calculé par ETL"),
-        ("Bundles IA Cache", results.get("df_bundles_ia_cache"), COLS_BUNDLES, "Bundles heuristiques validés / corrigés par Llama"),
+        ("Candidats Bundles", results.get("df_bundle_candidates"), COLS_BUNDLE_CANDIDATES, "Shortlist heuristique de bundles"),
+        ("Bundles Recommandés", results.get("df_bundles_fallback"), COLS_BUNDLES, "Bundles métier prêts à validation commerciale"),
     ]
 
     for title, df, columns, desc in sheet_specs:
         ws = wb.create_sheet(title)
         if df is not None and not df.empty:
-            if title in {"⚠️ Alertes Rupture", "🚨 Best Critiques"} and "Commande_Aujourdhui" in df.columns:
-                df = df.sort_values(["Commande_Aujourdhui", "Alerte_Critique_BestSeller", "Jours_Couverture"], ascending=[False, False, True])
+            if title in {"⚠️ Alertes Rupture", "🚨 Best Critiques"} and "Jours_Couverture" in df.columns:
+                sort_cols = [c for c in ["Alerte_Critique_BestSeller", "Jours_Couverture", "Stock_Total"] if c in df.columns]
+                if sort_cols:
+                    ascending = [False if c == "Alerte_Critique_BestSeller" else True for c in sort_cols]
+                    df = df.sort_values(sort_cols, ascending=ascending)
             elif title == "🚫 Ne Pas Vendre Seul" and "Prix_Reference" in df.columns:
                 df = df.sort_values(["Ne_Pas_Vendre_Seul", "Prix_Reference"], ascending=[False, True])
-            elif title in {"Bundles Fallback", "Bundles IA Cache"} and "Gain_Tresorerie_Estime" in df.columns:
+            elif title in {"Bundles Recommandés"} and "Gain_Tresorerie_Estime" in df.columns:
                 sort_cols = [col for col in ["IA_Utilisee", "Gain_Tresorerie_Estime"] if col in df.columns]
                 ascending = [False] * len(sort_cols)
                 df = df.sort_values(sort_cols, ascending=ascending)
-            elif title == "Candidats Bundles IA" and "Score_Final" in df.columns:
+            elif title in {"💤 Scoring Dormance", "🚨 Alertes Dormance"} and "Score_Dormance_Metier" in df.columns:
+                df = df.sort_values(["Score_Dormance_Metier", "Stock_Total"], ascending=[False, False])
+            elif title == "Candidats Bundles" and "Score_Final" in df.columns:
                 df = df.sort_values(["Score_Final", "Candidate_Rank"], ascending=[False, True])
         _build_sheet(ws, df, columns, f"{title} : {desc}")
 
