@@ -25,6 +25,7 @@ import { fmtMad, fmtNumber } from "@/lib/format";
    API helpers (logique inchangée)
 ══════════════════════════════════════════════════════════════ */
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "";
+const IA_SELECTION_LIMIT = 5;
 
 function getApiBases(): string[] {
   const bases: string[] = [];
@@ -95,6 +96,8 @@ async function fetchJsonWithFallback<T>(path: string, init?: RequestInit): Promi
 ══════════════════════════════════════════════════════════════ */
 type ValidationResponse = {
   validated_total: number;
+  validated_ok?: number;
+  corrected_by_ia?: number;
   quota_exhausted: boolean;
   retry_after_seconds: number | null;
   bundles: BundleRow[];
@@ -148,12 +151,12 @@ function BundleCard({ item, validated }: { item: BundleRow; validated: boolean }
         <div className="flex flex-wrap items-center gap-2">
           {validated ? (
             withModel ? (
-              <BoolPill value={true} trueLabel="Validé par IA" variant="success" />
+              <BoolPill value={true} trueLabel="Sélection IA" variant="success" />
             ) : (
-              <StatusPill variant="success" active={true} label="Validé métier" />
+              <StatusPill variant="success" active={true} label="Fallback métier" />
             )
           ) : (
-            <StatusPill variant="warning" active={true} label="Heuristique" />
+            <StatusPill variant="warning" active={true} label="À sélectionner" />
           )}
 
           {item.Modele_IA ? (
@@ -220,7 +223,7 @@ function BundleCard({ item, validated }: { item: BundleRow; validated: boolean }
           className="mt-4 rounded-xl p-4"
           style={{ border: "1px solid var(--border)", background: "var(--surface-subtle)" }}
         >
-          <p className="text-xs font-semibold co-text-subtle">Pourquoi ce bundle ?</p>
+          <p className="text-xs font-semibold co-text-subtle">{withModel ? "Pourquoi l’IA a retenu ce bundle ?" : "Pourquoi ce bundle ?"}</p>
           <p className="mt-1 text-sm co-text-muted leading-relaxed">{reason}</p>
         </div>
       ) : null}
@@ -238,7 +241,7 @@ function ChatWidget() {
     {
       role: "assistant",
       content:
-        "Entrez une référence ou un nom produit. Je vais proposer les complémentaires les plus pertinents selon les signaux marché.",
+        "Entrez une référence ou un nom produit. Je vais proposer les meilleurs complémentaires selon la compatibilité technique, les signaux marché et le potentiel commercial.",
     },
   ]);
   const [loading, setLoading] = useState(false);
@@ -433,8 +436,8 @@ export default function BundlesIAPage() {
     setError(null);
     try {
       const [validatedData, fallbackData] = await Promise.all([
-        fetchJsonWithFallback<BundleRow[]>("/api/bundles-ia?limite=50&only_ia=false"),
-        fetchJsonWithFallback<BundleRow[]>("/api/bundles-fallback?limite=50"),
+        fetchJsonWithFallback<BundleRow[]>(`/api/bundles-ia?limite=${IA_SELECTION_LIMIT}&only_ia=false`),
+        fetchJsonWithFallback<BundleRow[]>("/api/bundles-fallback?limite=15"),
       ]);
 
       const filtered = validatedData.filter((b) => {
@@ -449,7 +452,7 @@ export default function BundlesIAPage() {
         if (!dedup.has(key)) dedup.set(key, b);
       });
 
-      const validated     = Array.from(dedup.values());
+      const validated     = Array.from(dedup.values()).slice(0, IA_SELECTION_LIMIT);
       const validatedRefs = new Set(validated.map((b) => String(b.Ref_A_Liquider)));
       const pendingFallback = fallbackData.filter(
         (b) => !validatedRefs.has(String(b.Ref_A_Liquider))
@@ -470,14 +473,14 @@ export default function BundlesIAPage() {
 
   useEffect(() => { loadAll(true); }, [loadAll]);
 
-  /* ── Validation heuristiques (logique inchangée) ─ */
-  async function validateAllHeuristics() {
+  /* ── Sélection IA limitée au Top 5 pour la démo ─ */
+  async function selectTopBundlesWithAI() {
     setGenerating(true);
     setInfo(null);
     setError(null);
     try {
       const payload = await fetchJsonWithFallback<ValidationResponse>(
-        "/api/bundles-fallback/validate?force_refresh=true",
+        `/api/bundles-fallback/validate?force_refresh=true&limit=${IA_SELECTION_LIMIT}`,
         { method: "POST" }
       );
       const retry    = payload.retry_after_seconds
@@ -486,7 +489,7 @@ export default function BundlesIAPage() {
       const quotaMsg = payload.quota_exhausted
         ? ` ⚠️ Quota Groq atteint après ${payload.validated_total} bundle(s) traité(s).${retry}`
         : "";
-      setInfo(`✅ ${payload.validated_total} bundle(s) traités.${quotaMsg}`);
+      setInfo(`✅ Top ${IA_SELECTION_LIMIT} : ${payload.validated_total} bundle(s) sélectionné(s) par l’IA.${payload.corrected_by_ia ? ` ${payload.corrected_by_ia} correction(s) IA.` : ""}${quotaMsg}`);
       await loadAll();
     } catch (e) {
       setError(
@@ -540,10 +543,9 @@ export default function BundlesIAPage() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="co-section-label">Bundles IA</p>
-            <h1 className="co-h2 text-[1.35rem] leading-tight">Activez les bundles qui libèrent le plus de cash.</h1>
+            <h1 className="co-h2 text-[1.35rem] leading-tight">Activez le Top 5 des bundles sélectionnés intelligemment par l’IA.</h1>
             <p className="mt-1 text-sm co-text-dim">
-              La page concentre les bundles validés, la performance estimée et un assistant
-              pour proposer des complémentaires à partir des signaux marché.
+              L’IA compare plusieurs candidats et sélectionne uniquement les 5 opportunités les plus prioritaires pour la démo, tout en conservant les 15 opportunités métier dans le pipeline.
             </p>
           </div>
 
@@ -571,7 +573,7 @@ export default function BundlesIAPage() {
             </button>
 
             <button
-              onClick={validateAllHeuristics}
+              onClick={selectTopBundlesWithAI}
               disabled={generating}
               className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-all duration-200 disabled:opacity-60"
               style={{
@@ -591,7 +593,7 @@ export default function BundlesIAPage() {
               }}
             >
               <Wand2 size={16} />
-              {generating ? "Vérification…" : "Vérifier les bundles"}
+              {generating ? "Sélection Top 5…" : "Sélectionner le Top 5 par IA"}
             </button>
           </div>
         </div>
@@ -614,41 +616,60 @@ export default function BundlesIAPage() {
       {/* ── KPIs ─────────────────────────────────────────── */}
       <section className="grid gap-4 md:grid-cols-3">
         <KpiCard
-          title="Bundles validés"
+          title="Bundles sélectionnés"
           value={fmtNumber(validatedBundles.length)}
-          subtitle="Complémentaires retenus"
+          subtitle="Top 5 prioritaire"
           color="#45DFB1"
           Icon={CheckCircle2}
         />
         <KpiCard
-          title="Score moyen"
+          title="Score IA moyen"
           value={avgScore ? avgScore.toFixed(1) : "—"}
-          subtitle="Confiance du modèle"
+          subtitle="Qualité de sélection"
           color="#0AD1C8"
           Icon={Bot}
         />
         <KpiCard
           title="Cash validé"
           value={fmtMad(cashValidated)}
-          subtitle="Potentiel total"
+          subtitle="Cash récupérable Top 5"
           color="#f59e0b"
           Icon={TrendingUp}
         />
       </section>
 
-      {/* ── Bundles validés ──────────────────────────────── */}
+      {/* ── Méthode IA ───────────────────────────────────── */}
+      <section className="co-card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="co-section-label">Méthode de sélection IA</p>
+            <h2 className="mt-1 text-base font-semibold co-text-primary">L’IA agit comme un sélecteur, pas seulement comme un validateur.</h2>
+            <p className="mt-1 text-sm co-text-dim">
+              Le pipeline garde 15 opportunités, mais l’action IA en temps réel est limitée au Top 5 pour rester rapide, stable et défendable en démonstration.
+            </p>
+          </div>
+          <div className="grid gap-2 text-xs co-text-muted md:grid-cols-4">
+            <span className="co-item px-3 py-2">40% compatibilité technique</span>
+            <span className="co-item px-3 py-2">25% complémentarité commerciale</span>
+            <span className="co-item px-3 py-2">20% potentiel de déstockage</span>
+            <span className="co-item px-3 py-2">15% facilité de vente</span>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Bundles sélectionnés ───────────────────────────── */}
       <section className="space-y-3">
         <div className="flex items-center gap-3">
           <Sparkles size={16} style={{ color: "#0AD1C8" }} />
           <h2 className="text-sm font-semibold co-text-primary">
-            Bundles validés{" "}
+            Top 5 bundles sélectionnés par IA{" "}
             <span className="ml-2 co-text-dim">({validatedBundles.length})</span>
           </h2>
         </div>
 
         {validatedBundles.length === 0 ? (
           <div className="data-empty p-6 text-sm text-center">
-            Aucun bundle validé pour l'instant.
+            Aucun bundle du Top 5 sélectionné pour l'instant.
           </div>
         ) : (
           validatedBundles.map((item) => (
@@ -671,8 +692,8 @@ export default function BundlesIAPage() {
           >
             {showFallback ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             {showFallback
-              ? "Masquer les heuristiques restantes"
-              : `Afficher les heuristiques restantes (${bundlesFallback.length})`}
+              ? "Masquer les opportunités restantes"
+              : `Afficher les opportunités restantes (${bundlesFallback.length})`}
           </button>
 
           {showFallback && (
