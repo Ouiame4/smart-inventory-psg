@@ -236,71 +236,402 @@ def _build_candidate_rows_and_fallback(df_analyse: pd.DataFrame, df_paires: pd.D
     return candidates_df, fallback_df, meta
 
 
-def _build_ai_prompt(boulet: dict[str, Any], candidate_rows: list[dict[str, Any]]) -> str:
-    shortlist = []
-    for row in candidate_rows:
-        shortlist.append({
-            "Référence": row["Ref_Candidat"], "Nom": row["Produit_Candidat"], "Catégorie": row["Categorie_Candidat"], "Famille": row["Famille_Candidat"], "Signal": row["Signal_Candidat"],
-            "Unites_365j": row["Unites_365j_Candidat"], "Stock_Total": row["Stock_Candidat"], "Score_Historique": row["Score_Historique"], "Score_Heuristique": row["Score_Heuristique"],
-            "Compatibilite": row["Compatibilite"], "Historique": {"Fréquence": row["Frequence_Historique"], "Confiance": row["Confiance_Historique"], "Lift": row["Lift_Historique"]},
-        })
-    return f"""
-Tu es un expert avant-vente B2B spécialisé en vidéosurveillance, réseau et contrôle d'accès pour un distributeur au Maroc.
-MISSION : Choisir UN SEUL best seller dans la shortlist à proposer en bundle avec le produit dormant ci-dessous.
-Objectif commercial : accélérer l'écoulement du stock dormant grâce à une offre groupée crédible.
-RÈGLES PRIORITAIRES :
-1. Ne jamais mélanger analogique et IP.
-2. Choisir un produit complémentaire, pas un substitut.
-3. Préférer les combinaisons techniquement crédibles pour un installateur.
-4. L'historique d'achat croisé est un signal important, mais pas le seul.
 
-Produit à liquider :
+def _candidate_ref(row: dict[str, Any]) -> str:
+    """Retourne la référence candidat normalisée, quel que soit le format de ligne."""
+    return _safe_upper(row.get("Ref_Candidat") or row.get("Référence"))
+
+
+def _as_signal(value: Any) -> str:
+    signal = str(value or "neutral").strip().lower()
+    return signal if signal in {"analog", "ip", "neutral"} else "neutral"
+
+
+def _eligibility_guard(
+    boulet: dict[str, Any],
+    candidate_row: dict[str, Any],
+    config: dict | None = None,
+) -> tuple[bool, str]:
+    """Contrôle déterministe après IA.
+
+    L'IA sélectionne, mais le code bloque les associations dangereuses :
+    mélange analogique/IP, substituts directs, absence de stock ou compatibilité trop faible.
+    """
+    config = config or {}
+    min_compat = float(config.get("bundle_min_compatibility", 0.45))
+
+    ref_boulet = _safe_upper(boulet.get("Référence") or boulet.get("Ref_A_Liquider"))
+    ref_candidate = _candidate_ref(candidate_row)
+    if not ref_candidate:
+        return False, "référence candidat absente"
+    if ref_boulet and ref_candidate == ref_boulet:
+        return False, "le candidat est le même produit que le produit à écouler"
+
+    stock_candidate = _safe_float(candidate_row.get("Stock_Candidat", candidate_row.get("Stock_Total", 0)), 0.0)
+    if stock_candidate <= 0:
+        return False, "candidat sans stock disponible"
+
+    family_a = str(boulet.get("Famille") or boulet.get("Famille_A_Liquider") or "other")
+    family_b = str(candidate_row.get("Famille_Candidat") or candidate_row.get("Famille") or "other")
+    signal_a = _as_signal(boulet.get("Signal") or boulet.get("Signal_A_Liquider"))
+    signal_b = _as_signal(candidate_row.get("Signal_Candidat") or candidate_row.get("Signal"))
+
+    if signal_a != "neutral" and signal_b != "neutral" and signal_a != signal_b:
+        return False, f"mélange interdit {signal_a}/{signal_b}"
+
+    if family_a == family_b and family_a in _HARD_SUBSTITUTE_FAMILIES:
+        return False, f"substitution directe détectée ({family_a})"
+
+    compat = _safe_float(candidate_row.get("Compatibilite"), 0.0)
+    if compat < min_compat:
+        return False, f"compatibilité métier insuffisante ({compat:.2f} < {min_compat:.2f})"
+
+    return True, "éligible"
+
+
+def _deterministic_candidate_score(candidate_row: dict[str, Any]) -> float:
+    """Score de secours sur 10, explicable et indépendant du LLM."""
+    compat = min(max(_safe_float(candidate_row.get("Compatibilite"), 0.0), 0.0), 1.0)
+    final = min(max(_safe_float(candidate_row.get("Score_Final"), 0.0), 0.0), 1.0)
+    hist = min(max(_safe_float(candidate_row.get("Score_Historique"), 0.0), 0.0), 1.0)
+    heur = min(max(_safe_float(candidate_row.get("Score_Heuristique"), 0.0), 0.0), 1.0)
+    confidence = min(max(_safe_float(candidate_row.get("Confiance_Historique"), 0.0), 0.0), 1.0)
+    frequency = min(max(_safe_float(candidate_row.get("Frequence_Historique"), 0.0), 0.0) / 20.0, 1.0)
+
+    score_01 = (
+        0.35 * compat
+        + 0.20 * final
+        + 0.15 * max(hist, heur)
+        + 0.15 * confidence
+        + 0.15 * frequency
+    )
+    return round(max(1.0, min(10.0, 1.0 + 9.0 * score_01)), 1)
+
+
+def _prepare_shortlist_for_ai(
+    boulet: dict[str, Any],
+    candidate_rows: list[dict[str, Any]],
+    config: dict | None = None,
+) -> list[dict[str, Any]]:
+    """Prépare une shortlist de candidats admissibles pour le sélecteur IA."""
+    config = config or {}
+    shortlist_size = int(config.get("bundle_ai_shortlist_size", 6))
+    shortlist_size = max(3, min(shortlist_size, 10))
+
+    eligible: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+
+    for row in candidate_rows:
+        row_copy = dict(row)
+        ok, reason = _eligibility_guard(boulet, row_copy, config)
+        row_copy["Controle_Metier"] = reason
+        row_copy["Score_Deterministe_10"] = _deterministic_candidate_score(row_copy)
+        if ok:
+            eligible.append(row_copy)
+        else:
+            rejected.append(row_copy)
+
+    # Priorité : score métier robuste, puis rang candidat existant.
+    eligible = sorted(
+        eligible,
+        key=lambda r: (
+            -_safe_float(r.get("Score_Deterministe_10"), 0.0),
+            int(_safe_float(r.get("Candidate_Rank"), 999)),
+            -_safe_float(r.get("Score_Final"), 0.0),
+        ),
+    )
+
+    # Si tous les candidats sont rejetés, on renvoie quand même quelques lignes pour garder un fallback explicable.
+    if not eligible:
+        rejected = sorted(rejected, key=lambda r: int(_safe_float(r.get("Candidate_Rank"), 999)))
+        return rejected[:shortlist_size]
+
+    return eligible[:shortlist_size]
+
+
+def _shortlist_payload(candidate_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Réduit les colonnes envoyées au LLM pour limiter les tokens et améliorer la réponse."""
+    payload: list[dict[str, Any]] = []
+    for row in candidate_rows:
+        payload.append({
+            "Référence": row.get("Ref_Candidat"),
+            "Nom": row.get("Produit_Candidat"),
+            "Catégorie": row.get("Categorie_Candidat"),
+            "Famille": row.get("Famille_Candidat"),
+            "Signal": row.get("Signal_Candidat"),
+            "Stock": row.get("Stock_Candidat"),
+            "Ventes_365j": row.get("Unites_365j_Candidat"),
+            "Compatibilite": row.get("Compatibilite"),
+            "Score_Deterministe_10": row.get("Score_Deterministe_10", _deterministic_candidate_score(row)),
+            "Score_Final": row.get("Score_Final"),
+            "Score_Historique": row.get("Score_Historique"),
+            "Score_Heuristique": row.get("Score_Heuristique"),
+            "Historique": {
+                "Fréquence": row.get("Frequence_Historique"),
+                "Confiance": row.get("Confiance_Historique"),
+                "Lift": row.get("Lift_Historique"),
+            },
+            "Contrôle_métier": row.get("Controle_Metier", "éligible"),
+            "Justification_Metier": row.get("Justification_Base"),
+        })
+    return payload
+
+
+def _build_selector_prompt(
+    boulet: dict[str, Any],
+    candidate_rows: list[dict[str, Any]],
+    candidat_actuel: dict[str, Any] | None = None,
+) -> str:
+    shortlist = _shortlist_payload(candidate_rows)
+    current_block = json.dumps(candidat_actuel or {}, ensure_ascii=False, indent=2)
+    return f"""
+Tu es un expert avant-vente B2B spécialisé en vidéosurveillance, réseau, contrôle d'accès et distribution au Maroc.
+
+MISSION : comparer toute la shortlist et choisir UN SEUL produit complémentaire pour écouler le produit dormant / slow moving.
+Tu n'es pas un simple validateur : tu es un SÉLECTEUR INTELLIGENT. Tu dois comparer les candidats et retenir le plus vendable.
+
+Produit à écouler :
 {json.dumps(boulet, ensure_ascii=False, indent=2)}
 
-Shortlist :
+Bundle actuellement proposé par les règles métier, à considérer mais à ne pas suivre aveuglément :
+{current_block}
+
+Shortlist de candidats admissibles :
 {json.dumps(shortlist, ensure_ascii=False, indent=2)}
 
-Réponds UNIQUEMENT avec un JSON valide sans markdown :
+RÈGLES BLOQUANTES :
+1. Ne jamais mélanger analogique et IP.
+2. Ne jamais choisir un substitut direct : caméra + caméra, DVR + DVR, NVR + NVR, écran + écran.
+3. Choisir un complément utile pour un installateur : câble, stockage, alimentation, support, réseau, enregistreur compatible, caméra compatible, accessoire nécessaire.
+4. N'invente jamais de référence : reference_choisie doit exister EXACTEMENT dans la shortlist.
+5. Si deux candidats sont proches, privilégie celui qui est le plus simple à vendre et le plus cohérent en pack.
+
+GRILLE DE SCORE IA SUR 10 :
+- 40% compatibilité technique réelle
+- 25% complémentarité commerciale et non-substitution
+- 20% potentiel d'écoulement du stock dormant
+- 15% facilité de vente et compréhension client
+
+Réponds UNIQUEMENT avec un JSON valide, sans markdown :
 {{
-  "reference_choisie": "...", "raison": "...", "score_ia": 0
+  "reference_choisie": "REF EXACTE DE LA SHORTLIST",
+  "score_ia": 8.5,
+  "raison": "2 à 4 phrases précises expliquant pourquoi ce candidat est le meilleur bundle.",
+  "risques": "Point de vigilance commercial ou technique, ou null.",
+  "classement": [
+    {{"reference": "REF", "rang": 1, "score": 8.5, "motif": "motif court"}}
+  ]
 }}
 """
 
-def _call_groq_llama(prompt: str, allowed_refs: set[str], config: dict | None = None) -> dict[str, Any] | None:
+
+def _build_ai_prompt(boulet: dict[str, Any], candidate_rows: list[dict[str, Any]]) -> str:
+    """Compatibilité ascendante : l'ancien prompt devient un vrai prompt de sélection."""
+    return _build_selector_prompt(boulet, candidate_rows, candidat_actuel=None)
+
+
+def _call_groq_json(prompt: str, allowed_refs: set[str] | None = None, config: dict | None = None, purpose: str = "sélection") -> dict[str, Any] | None:
     api_key = _get_ai_api_key()
-    if not api_key: return None
-    last_error: Exception | None = None
+    if not api_key:
+        return None
+
+    allowed_refs_norm = {_safe_upper(r) for r in (allowed_refs or set()) if _safe_upper(r)}
+
     for model_name in _ai_model_candidates(config):
-        print(f"⏳ IA en cours de réflexion avec le modèle : {model_name}...")
+        print(f"⏳ IA en cours de {purpose} avec le modèle : {model_name}...")
         payload = {
-            "model": model_name, "temperature": 0.2, "max_tokens": 300, "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": "Tu dois renvoyer uniquement du JSON valide. N'invente jamais une référence hors shortlist."}, {"role": "user", "content": prompt}],
+            "model": model_name,
+            "temperature": 0.05,
+            "max_tokens": 650,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "Tu dois renvoyer uniquement du JSON valide. "
+                        "N'invente jamais une référence hors shortlist. "
+                        "Tu compares les candidats avant de choisir."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
         }
-        req = _urlrequest.Request(_GROQ_URL, data=json.dumps(payload).encode("utf-8"), headers=_groq_headers(api_key), method="POST")
+        req = _urlrequest.Request(
+            _GROQ_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=_groq_headers(api_key),
+            method="POST",
+        )
         try:
-            with _urlrequest.urlopen(req, timeout=45) as response: raw = response.read().decode("utf-8")
+            with _urlrequest.urlopen(req, timeout=45) as response:
+                raw = response.read().decode("utf-8")
             data = json.loads(raw)
             content = data["choices"][0]["message"]["content"]
             parsed = json.loads(_strip_json_fences(content))
-            if parsed.get("reference_choisie") not in allowed_refs: return None
             parsed["_model_used"] = model_name
-            print("✅ Réponse de l'IA reçue avec succès !")
+
+            if allowed_refs_norm:
+                chosen_ref = _safe_upper(parsed.get("reference_choisie"))
+                if chosen_ref not in allowed_refs_norm:
+                    print(f"⚠️ Réponse IA rejetée : référence hors shortlist ({chosen_ref}).")
+                    return None
+
+            print("✅ Sélection IA terminée avec succès !")
             return parsed
+
         except _urlerror.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace") if hasattr(exc, "read") else str(exc)
             print(f"❌ ERREUR HTTP IA ({model_name}) : {exc.code} - {body}")
             retry_after = _extract_retry_after(body)
-            last_error = exc
             if exc.code == 429 or "rate limit" in body.lower() or "quota" in body.lower():
                 raise BundleAIQuotaExceeded(body, retry_after_seconds=retry_after) from exc
             continue
         except Exception as exc:
             print(f"❌ ERREUR TECHNIQUE IA ({model_name}) : {exc}")
-            last_error = exc
             continue
+
     return None
 
-def generate_bundle_for_reference(conn: sqlite3.Connection, ref_a_liquider: str, config: dict | None = None, force_refresh: bool = False, stop_on_quota: bool = False) -> dict[str, Any] | None:
+
+def _call_groq_llama(prompt: str, allowed_refs: set[str], config: dict | None = None) -> dict[str, Any] | None:
+    return _call_groq_json(prompt, allowed_refs=allowed_refs, config=config, purpose="sélection")
+
+
+def _call_groq_raw(prompt: str, config: dict | None = None) -> dict[str, Any] | None:
+    return _call_groq_json(prompt, allowed_refs=None, config=config, purpose="sélection")
+
+
+def _normalize_score_ia(score: Any, fallback_score: float) -> float:
+    score_val = _safe_float(score, 0.0)
+    if score_val <= 0:
+        score_val = fallback_score
+    return round(max(1.0, min(10.0, score_val)), 1)
+
+
+def _deterministic_score(candidate_row: dict[str, Any]) -> float:
+    return _deterministic_candidate_score(candidate_row)
+
+
+def _find_candidate_by_ref(candidate_rows: list[dict[str, Any]], ref: Any) -> dict[str, Any] | None:
+    ref_norm = _safe_upper(ref)
+    if not ref_norm:
+        return None
+    return next((row for row in candidate_rows if _candidate_ref(row) == ref_norm), None)
+
+
+def _ai_reason(ai_result: dict[str, Any] | None, default: str = "") -> str:
+    if not ai_result:
+        return default
+    reason = str(ai_result.get("raison") or "").strip()
+    risks = str(ai_result.get("risques") or "").strip()
+    if risks and risks.lower() not in {"none", "null", "aucun"}:
+        reason = f"{reason} Point de vigilance : {risks}".strip()
+    return reason or default
+
+
+def _build_cache_row_from_selection(
+    selected: dict[str, Any],
+    fallback: dict[str, Any] | None,
+    ai_result: dict[str, Any] | None,
+    ia_used: bool,
+    strategy_prefix: str,
+) -> dict[str, Any]:
+    fallback_ref = _safe_upper((fallback or {}).get("Ref_Appel"))
+    selected_ref = _candidate_ref(selected)
+    selected_is_fallback = bool(fallback_ref and selected_ref == fallback_ref)
+
+    base_strategy = selected.get("Strategie_Base") or "Sélection métier"
+    if ia_used:
+        strategy = (
+            f"Sélection IA confirmée + {base_strategy}"
+            if selected_is_fallback
+            else f"Sélection IA alternative + {base_strategy}"
+        )
+    else:
+        strategy = f"{strategy_prefix} + {base_strategy}"
+
+    fallback_score = _deterministic_score(selected)
+    score_ia = _normalize_score_ia((ai_result or {}).get("score_ia"), fallback_score) if ia_used else None
+    reason_default = selected.get("Justification_Base") or "Sélection sécurisée par score métier."
+    reason = _ai_reason(ai_result, reason_default) if ia_used else reason_default
+
+    return {
+        "Produit_Appel": selected["Produit_Candidat"],
+        "Ref_Appel": selected["Ref_Candidat"],
+        "Produit_A_Liquider": selected["Produit_A_Liquider"],
+        "Ref_A_Liquider": selected["Ref_A_Liquider"],
+        "Stock_A_Vider": selected["Stock_A_Vider"],
+        "Remise_Suggérée": selected["Remise_Suggérée"],
+        "Gain_Tresorerie_Estime": selected["Gain_Tresorerie_Estime_Fallback"],
+        "Strategie": strategy,
+        "Justification": selected.get("Justification_Base") or reason_default,
+        "IA_Utilisee": 1 if ia_used else 0,
+        "Modele_IA": (ai_result or {}).get("_model_used") if ia_used else None,
+        "Score_IA": score_ia,
+        "Raison_IA": reason,
+        "Generated_At": _dt.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def _select_with_ai_or_secure_fallback(
+    boulet: dict[str, Any],
+    candidate_rows: list[dict[str, Any]],
+    config: dict | None = None,
+    fallback: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Sélection principale : IA comparative + garde-fous déterministes."""
+    config = config or {}
+    shortlist = _prepare_shortlist_for_ai(boulet, candidate_rows, config)
+    if not shortlist:
+        return _fallback_from_candidates(candidate_rows, quota_message="Aucune shortlist disponible.")
+
+    allowed_refs = {_candidate_ref(row) for row in shortlist if _candidate_ref(row)}
+    current_candidate = None
+    if fallback:
+        current_candidate = {
+            "Référence": fallback.get("Ref_Appel"),
+            "Nom": fallback.get("Produit_Appel"),
+            "Strategie_Heuristique": fallback.get("Strategie"),
+            "Justification_Heuristique": fallback.get("Justification"),
+        }
+
+    prompt = _build_selector_prompt(boulet, shortlist, candidat_actuel=current_candidate)
+    ai_result = _call_groq_llama(prompt, allowed_refs=allowed_refs, config=config)
+
+    selected = _find_candidate_by_ref(shortlist, (ai_result or {}).get("reference_choisie")) if ai_result else None
+    if selected is not None:
+        ok, reason = _eligibility_guard(boulet, selected, config)
+        if ok:
+            return _build_cache_row_from_selection(
+                selected,
+                fallback=fallback,
+                ai_result=ai_result,
+                ia_used=True,
+                strategy_prefix="Sélection IA",
+            )
+        print(f"⚠️ Sélection IA rejetée par garde-fou : {reason}")
+
+    # Fallback sécurisé : meilleur candidat admissible selon le score déterministe.
+    secure_selected = next((row for row in shortlist if _eligibility_guard(boulet, row, config)[0]), None)
+    if secure_selected is not None:
+        return _build_cache_row_from_selection(
+            secure_selected,
+            fallback=fallback,
+            ai_result=None,
+            ia_used=False,
+            strategy_prefix="Fallback sécurisé",
+        )
+
+    return _fallback_from_candidates(candidate_rows, quota_message="Aucun candidat admissible après garde-fous métier.")
+
+
+def generate_bundle_for_reference(
+    conn: sqlite3.Connection,
+    ref_a_liquider: str,
+    config: dict | None = None,
+    force_refresh: bool = False,
+    stop_on_quota: bool = False,
+) -> dict[str, Any] | None:
     config = config or {}
     _ensure_bundle_cache_table(conn)
     ref_a_liquider = ref_a_liquider.upper()
@@ -310,208 +641,174 @@ def generate_bundle_for_reference(conn: sqlite3.Connection, ref_a_liquider: str,
         if cached and str(cached[0].get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}:
             return cached[0]
 
-    candidate_rows = _db_rows(conn, "SELECT * FROM bundle_candidates WHERE Ref_A_Liquider = ? ORDER BY Candidate_Rank ASC, Score_Final DESC", (ref_a_liquider,))
-    if not candidate_rows: return None
+    candidate_rows = _db_rows(
+        conn,
+        """
+        SELECT *
+        FROM bundle_candidates
+        WHERE Ref_A_Liquider = ?
+        ORDER BY Candidate_Rank ASC, Score_Final DESC
+        """,
+        (ref_a_liquider,),
+    )
+    if not candidate_rows:
+        return None
 
     top = candidate_rows[0]
     boulet = {
-        "Référence": top["Ref_A_Liquider"], "Nom": top["Produit_A_Liquider"], "Catégorie": top["Categorie_A_Liquider"], "Classe": top["Classe_A_Liquider"],
-        "Famille": top["Famille_A_Liquider"], "Signal": top["Signal_A_Liquider"], "Stock_Total": top["Stock_A_Vider"], "Jours_Depuis_Vente": top["Jours_Depuis_Vente"],
-        "Unites_365j": top["Unites_365j_A_Liquider"], "Valeur_Stock": top["Valeur_Stock_A_Vider"],
+        "Référence": top["Ref_A_Liquider"],
+        "Nom": top["Produit_A_Liquider"],
+        "Catégorie": top["Categorie_A_Liquider"],
+        "Classe": top["Classe_A_Liquider"],
+        "Famille": top["Famille_A_Liquider"],
+        "Signal": top["Signal_A_Liquider"],
+        "Stock_Total": top["Stock_A_Vider"],
+        "Jours_Depuis_Vente": top["Jours_Depuis_Vente"],
+        "Unites_365j": top["Unites_365j_A_Liquider"],
+        "Valeur_Stock": top["Valeur_Stock_A_Vider"],
     }
-
-    shortlist_size = int(config.get("bundle_ai_shortlist_size", 6))
-    prompt = _build_ai_prompt(boulet, candidate_rows[:shortlist_size])
-
-    try:
-        ai_result = _call_groq_llama(prompt, {row["Ref_Candidat"] for row in candidate_rows}, config)
-    except BundleAIQuotaExceeded as exc:
-        retry_note = f"Quota Groq/Llama atteint. Réessaie dans ~{exc.retry_after_seconds}s." if exc.retry_after_seconds else "Quota Groq/Llama atteint. Réessaie plus tard."
-        fallback_row = _upsert_bundle_cache_row(conn, _fallback_from_candidates(candidate_rows, quota_message=retry_note))
-        if stop_on_quota: raise BundleAIQuotaExceeded(retry_note, retry_after_seconds=exc.retry_after_seconds, fallback_row=fallback_row) from exc
-        return fallback_row
 
     fallback = _fallback_from_candidates(candidate_rows)
 
-    if ai_result:
-        selected = next((row for row in candidate_rows if row["Ref_Candidat"] == ai_result["reference_choisie"]), None)
-        if selected is not None:
-            final_row = {
-                "Produit_Appel": selected["Produit_Candidat"], "Ref_Appel": selected["Ref_Candidat"], "Produit_A_Liquider": selected["Produit_A_Liquider"], "Ref_A_Liquider": selected["Ref_A_Liquider"],
-                "Stock_A_Vider": selected["Stock_A_Vider"], "Remise_Suggérée": selected["Remise_Suggérée"], "Gain_Tresorerie_Estime": selected["Gain_Tresorerie_Estime_Fallback"],
-                "Strategie": f"IA + {selected['Strategie_Base']}", "Justification": selected.get("Justification_Base") or selected.get("Justification") or "Bundle IA généré depuis la shortlist.",
-                "IA_Utilisee": 1, "Modele_IA": ai_result.get("_model_used"), "Score_IA": ai_result.get("score_ia"), "Raison_IA": ai_result.get("raison"), "Generated_At": _dt.now().strftime("%Y-%m-%d %H:%M:%S"),
-            }
-            return _upsert_bundle_cache_row(conn, final_row)
+    try:
+        final_row = _select_with_ai_or_secure_fallback(
+            boulet=boulet,
+            candidate_rows=candidate_rows,
+            config=config,
+            fallback=fallback,
+        )
+    except BundleAIQuotaExceeded as exc:
+        retry_note = (
+            f"Quota Groq/Llama atteint. Réessaie dans ~{exc.retry_after_seconds}s."
+            if exc.retry_after_seconds
+            else "Quota Groq/Llama atteint. Réessaie plus tard."
+        )
+        fallback_row = _upsert_bundle_cache_row(conn, _fallback_from_candidates(candidate_rows, quota_message=retry_note))
+        if stop_on_quota:
+            raise BundleAIQuotaExceeded(retry_note, retry_after_seconds=exc.retry_after_seconds, fallback_row=fallback_row) from exc
+        return fallback_row
 
-    return _upsert_bundle_cache_row(conn, fallback)
+    return _upsert_bundle_cache_row(conn, final_row)
+
 
 def _build_validation_prompt(boulet: dict, candidat_propose: dict, candidate_rows: list[dict]) -> str:
-    shortlist = [
-        {"Référence": r["Ref_Candidat"], "Nom": r["Produit_Candidat"], "Famille": r["Famille_Candidat"], "Signal": r["Signal_Candidat"], "Stock": r["Stock_Candidat"],
-         "Ventes_365j": r["Unites_365j_Candidat"], "Compatibilite": r["Compatibilite"], "Score_Heuristique": r["Score_Heuristique"], "Score_Historique": r["Score_Historique"],
-         "Score_Final": r["Score_Final"], "Frequence_Historique": r["Frequence_Historique"], "Confiance_Historique": r["Confiance_Historique"], "Lift_Historique": r["Lift_Historique"],
-         "Justification_Metier": r["Justification_Base"]} for r in candidate_rows
-    ]
-    return f"""
-Tu es un expert avant-vente B2B en vidéosurveillance, réseau et contrôle d'accès pour un distributeur au Maroc.
-MISSION : Choisir le meilleur produit complémentaire pour aider à écouler le produit ci-dessous.
-IMPORTANT :
-- Donne une raison claire, précise et juste en 2 à 4 phrases maximum.
-- Ne répète pas seulement "compatible" ou "incompatible".
-- Si "compatible" est false, tu DOIS fournir une "reference_alternative" choisie EXACTEMENT parmi les attributs "Référence" de la shortlist fournie. Si aucune référence de la shortlist ne convient, mets null. N'INVENTE JAMAIS DE RÉFÉRENCE.
+    """Ancien nom conservé : ce prompt sert maintenant à sélectionner, pas seulement valider."""
+    return _build_selector_prompt(boulet, candidate_rows, candidat_actuel=candidat_propose)
 
-Produit à écouler : {json.dumps(boulet, ensure_ascii=False, indent=2)}
-Bundle heuristique actuel : {json.dumps(candidat_propose, ensure_ascii=False, indent=2)}
-Shortlist disponible : {json.dumps(shortlist, ensure_ascii=False, indent=2)}
 
-Réponds UNIQUEMENT en JSON valide (sans markdown, sans backticks) :
-{{
-  "compatible": true, "score_ia": 8.5, "raison": "Raison claire, précise et juste en 2 à 4 phrases maximum.", "reference_alternative": null
-}}
-"""
-
-def _call_groq_raw(prompt: str, config: dict | None = None) -> dict[str, Any] | None:
-    api_key = _get_ai_api_key()
-    if not api_key: return None
-    last_error: Exception | None = None
-    for model_name in _ai_model_candidates(config):
-        print(f"⏳ IA en cours de validation avec le modèle : {model_name}...")
-        payload = {
-            "model": model_name, "temperature": 0.1, "max_tokens": 250, "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": "Tu dois renvoyer uniquement du JSON valide."}, {"role": "user", "content": prompt}],
-        }
-        req = _urlrequest.Request(_GROQ_URL, data=json.dumps(payload).encode("utf-8"), headers=_groq_headers(api_key), method="POST")
-        try:
-            with _urlrequest.urlopen(req, timeout=45) as response: raw = response.read().decode("utf-8")
-            data = json.loads(raw)
-            content = data["choices"][0]["message"]["content"]
-            parsed = json.loads(_strip_json_fences(content))
-            parsed["_model_used"] = model_name
-            print("✅ Validation IA terminée avec succès !")
-            return parsed
-        except _urlerror.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace") if hasattr(exc, "read") else str(exc)
-            print(f"❌ ERREUR HTTP IA ({model_name}) : {exc.code} - {body}")
-            retry_after = _extract_retry_after(body)
-            last_error = exc
-            if exc.code == 429 or "rate limit" in body.lower() or "quota" in body.lower():
-                raise BundleAIQuotaExceeded(body, retry_after_seconds=retry_after) from exc
-            continue
-        except Exception as exc:
-            print(f"❌ ERREUR TECHNIQUE IA ({model_name}) : {exc}")
-            last_error = exc
-            continue
-    return None
-
-def _normalize_score_ia(score: Any, fallback_score: float) -> float:
-    score_val = _safe_float(score, 0.0)
-    if score_val <= 0: score_val = fallback_score
-    return round(max(1.0, min(10.0, score_val)), 1)
-
-def _deterministic_score(candidate_row: dict[str, Any]) -> float:
-    compat = _safe_float(candidate_row.get("Compatibilite"), 0.0)
-    final = max(_safe_float(candidate_row.get("Score_Final"), 0.0), _safe_float(candidate_row.get("Score_Heuristique"), 0.0), _safe_float(candidate_row.get("Score_Historique"), 0.0))
-    score = 4.0 + compat * 4.5 + min(final, 1.0) * 1.5
-    return round(max(1.0, min(10.0, score)), 1)
-
-def validate_bundle_fallback(conn: sqlite3.Connection, ref_a_liquider: str, config: dict | None = None, force_refresh: bool = False) -> dict[str, Any] | None:
+def validate_bundle_fallback(
+    conn: sqlite3.Connection,
+    ref_a_liquider: str,
+    config: dict | None = None,
+    force_refresh: bool = False,
+) -> dict[str, Any] | None:
     config = config or {}
     _ensure_bundle_cache_table(conn)
     ref_a_liquider = ref_a_liquider.upper()
 
-    # CORRECTION : On s'assure que le cache n'est utilisé QUE si l'IA a vraiment fonctionné
     if not force_refresh:
         cached = _db_rows(conn, "SELECT * FROM bundles_ia_cache WHERE Ref_A_Liquider = ?", (ref_a_liquider,))
-        if cached and str(cached[0].get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}: 
+        if cached and str(cached[0].get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}:
             return cached[0]
 
     fallback_rows = _db_rows(conn, "SELECT * FROM bundles_fallback WHERE Ref_A_Liquider = ?", (ref_a_liquider,))
-    if not fallback_rows: return None
+    if not fallback_rows:
+        return None
     fallback = fallback_rows[0]
 
-    candidate_rows = _db_rows(conn, "SELECT * FROM bundle_candidates WHERE Ref_A_Liquider = ? ORDER BY Candidate_Rank ASC, Score_Final DESC", (ref_a_liquider,))
-    if not candidate_rows: return None
+    candidate_rows = _db_rows(
+        conn,
+        """
+        SELECT *
+        FROM bundle_candidates
+        WHERE Ref_A_Liquider = ?
+        ORDER BY Candidate_Rank ASC, Score_Final DESC
+        """,
+        (ref_a_liquider,),
+    )
+    if not candidate_rows:
+        return None
 
     top = candidate_rows[0]
     boulet = {
-        "Référence": top["Ref_A_Liquider"], "Nom": top["Produit_A_Liquider"], "Catégorie": top["Categorie_A_Liquider"], "Famille": top["Famille_A_Liquider"],
-        "Signal": top["Signal_A_Liquider"], "Stock_Total": top["Stock_A_Vider"], "Jours_Depuis_Vente": top["Jours_Depuis_Vente"], "Valeur_Stock": top.get("Valeur_Stock_A_Vider"),
+        "Référence": top["Ref_A_Liquider"],
+        "Nom": top["Produit_A_Liquider"],
+        "Catégorie": top["Categorie_A_Liquider"],
+        "Classe": top.get("Classe_A_Liquider"),
+        "Famille": top["Famille_A_Liquider"],
+        "Signal": top["Signal_A_Liquider"],
+        "Stock_Total": top["Stock_A_Vider"],
+        "Jours_Depuis_Vente": top["Jours_Depuis_Vente"],
+        "Unites_365j": top.get("Unites_365j_A_Liquider"),
+        "Valeur_Stock": top.get("Valeur_Stock_A_Vider"),
     }
 
-    # On n'envoie que les 3 meilleurs candidats pour économiser le quota Groq
-    shortlist_size = int(config.get("bundle_ai_shortlist_size", 3))
-    shortlist = candidate_rows[: max(shortlist_size, 3)]
-    candidat_propose = {"Référence": fallback["Ref_Appel"], "Nom": fallback["Produit_Appel"], "Strategie_Heuristique": fallback["Strategie"], "Justification_Heuristique": fallback["Justification"]}
-
     try:
-        ai_result = _call_groq_raw(_build_validation_prompt(boulet, candidat_propose, shortlist), config)
+        final_row = _select_with_ai_or_secure_fallback(
+            boulet=boulet,
+            candidate_rows=candidate_rows,
+            config=config,
+            fallback=fallback,
+        )
     except BundleAIQuotaExceeded:
         raise
 
-    if not ai_result:
-        fallback_row = {
-            "Produit_Appel": fallback["Produit_Appel"], "Ref_Appel": fallback["Ref_Appel"], "Produit_A_Liquider": fallback["Produit_A_Liquider"], "Ref_A_Liquider": fallback["Ref_A_Liquider"],
-            "Stock_A_Vider": fallback["Stock_A_Vider"], "Remise_Suggérée": fallback["Remise_Suggérée"], "Gain_Tresorerie_Estime": fallback["Gain_Tresorerie_Estime"],
-            "Strategie": "Validation marché indisponible", "Justification": fallback["Justification"], "IA_Utilisee": 0, "Modele_IA": None, "Score_IA": None,
-            "Raison_IA": "Validation IA indisponible. Bundle heuristique conservé temporairement.", "Generated_At": _dt.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        return _upsert_bundle_cache_row(conn, fallback_row)
-
-    compatible = bool(ai_result.get("compatible", True))
-    reason = str(ai_result.get("raison") or "").strip() or "Décision IA marché sans justification détaillée."
-    model_used = ai_result.get("_model_used")
-    score_ia = _normalize_score_ia(ai_result.get("score_ia"), _deterministic_score(top))
-    selected = None
-    ref_alt = _safe_upper(ai_result.get("reference_alternative"))
-    if (not compatible) and ref_alt:
-        selected = next((r for r in shortlist if _safe_upper(r.get("Ref_Candidat")) == ref_alt), None)
-
-    if selected is None:
-        final_row = {
-            "Produit_Appel": fallback["Produit_Appel"], "Ref_Appel": fallback["Ref_Appel"], "Produit_A_Liquider": fallback["Produit_A_Liquider"], "Ref_A_Liquider": fallback["Ref_A_Liquider"],
-            "Stock_A_Vider": fallback["Stock_A_Vider"], "Remise_Suggérée": fallback["Remise_Suggérée"], "Gain_Tresorerie_Estime": fallback["Gain_Tresorerie_Estime"],
-            "Strategie": f"Validation IA marché + {fallback['Strategie']}", "Justification": fallback["Justification"], "IA_Utilisee": 1, "Modele_IA": model_used,
-            "Score_IA": score_ia, "Raison_IA": reason, "Generated_At": _dt.now().strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        return _upsert_bundle_cache_row(conn, final_row)
-
-    final_row = {
-        "Produit_Appel": selected["Produit_Candidat"], "Ref_Appel": selected["Ref_Candidat"], "Produit_A_Liquider": selected["Produit_A_Liquider"], "Ref_A_Liquider": selected["Ref_A_Liquider"],
-        "Stock_A_Vider": selected["Stock_A_Vider"], "Remise_Suggérée": selected["Remise_Suggérée"], "Gain_Tresorerie_Estime": selected["Gain_Tresorerie_Estime_Fallback"],
-        "Strategie": "IA Marché Correction", "Justification": selected.get("Justification_Base") or fallback.get("Justification") or "Correction IA basée sur les signaux marché.",
-        "IA_Utilisee": 1, "Modele_IA": model_used, "Score_IA": _normalize_score_ia(ai_result.get("score_ia"), _deterministic_score(selected)), "Raison_IA": reason, "Generated_At": _dt.now().strftime("%Y-%m-%d %H:%M:%S"),
-    }
     return _upsert_bundle_cache_row(conn, final_row)
 
-def validate_all_fallback_bundles(conn: sqlite3.Connection, config: dict | None = None, limit: int = 5, force_refresh: bool = False) -> dict[str, Any]:
+
+def validate_all_fallback_bundles(
+    conn: sqlite3.Connection,
+    config: dict | None = None,
+    limit: int = 5,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
     config = config or {}
-    # On limite à 5 produits maximum par clic pour ne pas faire planter le navigateur
-    rows = _db_rows(conn, f"SELECT Ref_A_Liquider, Gain_Tresorerie_Estime FROM bundles_fallback ORDER BY Gain_Tresorerie_Estime DESC LIMIT {int(limit)}")
+    rows = _db_rows(
+        conn,
+        f"""
+        SELECT Ref_A_Liquider, Gain_Tresorerie_Estime
+        FROM bundles_fallback
+        ORDER BY Gain_Tresorerie_Estime DESC
+        LIMIT {int(limit)}
+        """,
+    )
     validated_ok, corrected = [], []
     quota_exhausted, retry_after_seconds = False, None
+    pause_seconds = float(config.get("bundle_ai_pause_seconds", 6))
 
-    print(f"\n🚀 Démarrage de la validation IA pour {len(rows)} produits...")
+    print(f"\n🚀 Démarrage de la sélection IA intelligente pour {len(rows)} produits...")
 
     for row in rows:
         try:
-            result = validate_bundle_fallback(conn, row["Ref_A_Liquider"], config=config, force_refresh=force_refresh)
-            if result:
-                if str(result.get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}:
-                    if "Correction" in str(result.get("Strategie", "")): 
-                        corrected.append(result)
-                    else: 
-                        validated_ok.append(result)
-            
-            # Le secret est ici : On force le script à patienter 6 secondes
-            print("⏳ Pause de 6 secondes pour respecter le quota gratuit de Groq...")
-            time.sleep(6)
-            
+            result = validate_bundle_fallback(
+                conn,
+                row["Ref_A_Liquider"],
+                config=config,
+                force_refresh=force_refresh,
+            )
+            if result and str(result.get("IA_Utilisee", "0")).strip() in {"1", "True", "true"}:
+                strategy = str(result.get("Strategie", "")).lower()
+                if "alternative" in strategy or "correction" in strategy:
+                    corrected.append(result)
+                else:
+                    validated_ok.append(result)
+
+            if pause_seconds > 0:
+                print(f"⏳ Pause de {pause_seconds:.0f} secondes pour respecter le quota Groq...")
+                time.sleep(pause_seconds)
+
         except BundleAIQuotaExceeded as exc:
-            print(f"⚠️ Quota IA atteint (Erreur 429). Arrêt prématuré du traitement.")
+            print("⚠️ Quota IA atteint (Erreur 429). Arrêt prématuré du traitement.")
             quota_exhausted = True
             retry_after_seconds = exc.retry_after_seconds
             break
 
     bundles = validated_ok + corrected
-    return {"validated_total": len(bundles), "validated_ok": len(validated_ok), "corrected_by_ia": len(corrected), "quota_exhausted": quota_exhausted, "retry_after_seconds": retry_after_seconds, "bundles": bundles}
+    return {
+        "validated_total": len(bundles),
+        "validated_ok": len(validated_ok),
+        "corrected_by_ia": len(corrected),
+        "quota_exhausted": quota_exhausted,
+        "retry_after_seconds": retry_after_seconds,
+        "bundles": bundles,
+    }
