@@ -1,7 +1,7 @@
 # Smart Inventory — Prime Synergy Group
 
 ![Statut du Projet](https://img.shields.io/badge/Statut-En_développement-success)
-![Version](https://img.shields.io/badge/Version-1.0-blue)
+![Version](https://img.shields.io/badge/Version-1.1-blue)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
 
@@ -175,34 +175,49 @@ PFE_Smart_Inventory/
 
 ```bash
 pip install -r requirements.txt
+pip install python-dotenv
 playwright install chromium
 ```
 
 ---
 
-## ▶️ Lancement du pipeline
+## ▶️ Lancement du projet
 
-```bash
-python main_etl.py
+Le projet se lance depuis le fichier `start_app.bat` situé à la racine du projet.
+
+### Méthode recommandée
+
+Double-cliquer sur le fichier suivant :
+
+```text
+start_app.bat
 ```
 
----
+Ce lanceur centralise le démarrage du projet et évite de lancer manuellement chaque service dans des terminaux séparés.
 
-## 🚀 Lancement de l’API
+### Lancement depuis le terminal Windows
 
-```bash
-python -m uvicorn api:app --reload
-```
-
----
-
-## 💻 Lancement du frontend
+Depuis la racine du projet :
 
 ```bash
-cd frontend-smart-inventory
-npm install
-npm run dev
+start_app.bat
 ```
+
+ou :
+
+```bash
+./start_app.bat
+```
+
+### Ce que le lanceur démarre
+
+Selon la configuration du projet, `start_app.bat` permet de lancer automatiquement les services nécessaires au fonctionnement local de Smart Inventory PSG, notamment :
+
+- le backend FastAPI ;
+- le frontend Next.js ;
+- les scripts d’orchestration prévus dans le projet.
+
+Les commandes manuelles comme `python -m uvicorn api:app --reload` ou `npm run dev` restent utiles uniquement pour le débogage séparé du backend ou du frontend.
 
 ---
 
@@ -211,6 +226,7 @@ npm run dev
 - Python
 - Pandas
 - Playwright
+- python-dotenv
 - SQLite
 - FastAPI
 - Next.js
@@ -220,4 +236,26 @@ npm run dev
 - Excel / OpenPyXL
 
 ---
+
+
+## ▶️ Lancement de l’ingestion RPA seule
+
+L’ingestion RPA peut être lancée séparément uniquement si l’on souhaite régénérer les fichiers CSV depuis l’ERP.
+
+```bash
+python auto_ingestion.py
+```
+
+Cette commande :
+
+1. charge les identifiants depuis `.env` ;
+2. ouvre Chromium avec Playwright ;
+3. se connecte à l’ERP ;
+4. extrait les mouvements des dépôts WAREHOUSE et MBTEK ;
+5. génère les fichiers CSV dans le dossier `data/`.
+
+Pour lancer l’application complète, utiliser plutôt `start_app.bat` à la racine du projet.
+
+---
+
 
