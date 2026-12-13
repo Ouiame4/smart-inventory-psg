@@ -175,8 +175,8 @@ PFE_Smart_Inventory/
 
 ```bash
 pip install -r requirements.txt
-pip install python-dotenv
 playwright install chromium
+cp .env.example .env   # puis renseigner les identifiants ERP et la clé Groq
 ```
 
 ---
